@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>落笔成章 — 长篇小说 AI 创作工作台</title>
+    <script>
+      try {
+        if (localStorage.getItem('luobi_dark_mode') === '1') {
+          document.documentElement.classList.add('theme-dark');
+        }
+      } catch (e) {}
+    </script>
+  </head>
+  <body class="bg-app text-ink antialiased">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

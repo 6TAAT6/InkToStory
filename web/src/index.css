@@ -1,0 +1,542 @@
+@import "tailwindcss";
+
+/* Tailwind v4 dark: 变体绑定到应用内 .theme-dark 开关，避免与系统主题错位 */
+@custom-variant dark (&:where(.theme-dark, .theme-dark *));
+
+/* 方案 A「晴岚雾纸 · 现代精装工坊」全站语义视觉变量 */
+:root {
+  /* 层次中性色：冷雾书桌 → 丝白侧栏 → 柔光稿纸 */
+  --bg-app: #f1f2f6;
+  --bg-surface: #f7f8fb;
+  --bg-paper: #fdfdfe;
+  --bg-subtle: #eaecf2;
+  --border-subtle: #e2e5ee;
+  --border-strong: #cdd2e2;
+
+  /* 墨色文字层级 */
+  --text-primary: #1b1e2b;
+  --text-secondary: #535a70;
+  --text-muted: #868ea5;
+
+  /* 沉稳深靛蓝品牌主色（文字/激活与实心按钮分开调优，日夜双主题皆满足高对比度） */
+  --brand: #4049c8;
+  --brand-hover: #333bb3;
+  --brand-solid: #4049c8;
+  --brand-solid-hover: #333bb3;
+  --brand-soft: #eceefe;
+  --brand-border: #c7ccfa;
+  --on-brand: #ffffff;
+
+  /* 小豹微凉星云点缀色 */
+  --ai-accent: #5c52c7;
+  --ai-soft: #f1effe;
+  --ai-border: #d5cffa;
+
+  /* 柔和纸面与弹层阴影 */
+  --shadow-paper: 0 2px 6px rgba(18, 24, 48, 0.04), 0 14px 36px -12px rgba(24, 33, 77, 0.10);
+  --shadow-card: 0 1px 2px rgba(18, 24, 48, 0.03), 0 6px 18px -8px rgba(24, 33, 77, 0.07);
+  --shadow-popover: 0 0 0 1px rgba(205, 210, 226, 0.55), 0 14px 34px -8px rgba(18, 24, 48, 0.16);
+
+  /* 改写对比与选区 */
+  --diff-del-bg: rgba(220, 38, 38, 0.10);
+  --diff-del-text: #b91c1c;
+  --diff-add-bg: rgba(22, 163, 74, 0.12);
+  --diff-add-text: #15803d;
+  --selection-bg: rgba(64, 73, 200, 0.16);
+
+  color-scheme: light;
+}
+
+/* 夜间模式「星夜精装 · 深空石墨灰」 */
+.theme-dark {
+  --bg-app: #111319;
+  --bg-surface: #171a23;
+  --bg-paper: #1c202b;
+  --bg-subtle: #242937;
+  --border-subtle: #2a3042;
+  --border-strong: #39425b;
+
+  --text-primary: #e8ecf4;
+  --text-secondary: #a6b0c6;
+  --text-muted: #747e96;
+
+  --brand: #858eff;
+  --brand-hover: #9ba2ff;
+  --brand-solid: #4e58d6;
+  --brand-solid-hover: #5c66e3;
+  --brand-soft: rgba(133, 142, 255, 0.16);
+  --brand-border: rgba(133, 142, 255, 0.38);
+  --on-brand: #ffffff;
+
+  --ai-accent: #a59bff;
+  --ai-soft: rgba(165, 155, 255, 0.14);
+  --ai-border: rgba(165, 155, 255, 0.34);
+
+  --shadow-paper: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  --shadow-card: inset 0 1px 0 rgba(255, 255, 255, 0.03);
+  --shadow-popover: 0 0 0 1px rgba(57, 66, 91, 0.8), 0 18px 40px -10px rgba(0, 0, 0, 0.55);
+
+  --diff-del-bg: rgba(239, 68, 68, 0.22);
+  --diff-del-text: #fca5a5;
+  --diff-add-bg: rgba(34, 197, 94, 0.20);
+  --diff-add-text: #86efac;
+  --selection-bg: rgba(124, 133, 255, 0.26);
+
+  color-scheme: dark;
+}
+
+/* 将语义 CSS 变量注册为 Tailwind 工具类 */
+@theme inline {
+  --color-app: var(--bg-app);
+  --color-surface: var(--bg-surface);
+  --color-paper: var(--bg-paper);
+  --color-subtle: var(--bg-subtle);
+  --color-hover: var(--bg-subtle);
+  --color-panel-muted: var(--bg-subtle);
+  --color-line: var(--border-subtle);
+  --color-line-strong: var(--border-strong);
+  --color-ink: var(--text-primary);
+  --color-ink-secondary: var(--text-secondary);
+  --color-ink-muted: var(--text-muted);
+  --color-brand: var(--brand);
+  --color-brand-hover: var(--brand-hover);
+  --color-brand-solid: var(--brand-solid);
+  --color-brand-solid-hover: var(--brand-solid-hover);
+  --color-brand-soft: var(--brand-soft);
+  --color-brand-border: var(--brand-border);
+  --color-on-brand: var(--on-brand);
+  --color-ai-accent: var(--ai-accent);
+  --color-ai-soft: var(--ai-soft);
+  --color-ai-border: var(--ai-border);
+}
+
+body {
+  font-family:
+    'PingFang SC',
+    'Hiragino Sans GB',
+    'HarmonyOS Sans SC',
+    'Microsoft YaHei',
+    -apple-system,
+    BlinkMacSystemFont,
+    'Segoe UI',
+    sans-serif;
+  margin: 0;
+  background: var(--bg-app);
+  color: var(--text-primary);
+  transition: background-color 180ms ease-out, color 180ms ease-out;
+}
+
+::selection {
+  background: var(--selection-bg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}
+
+/* 通用纸面与卡片阴影辅助类 */
+.shadow-paper {
+  box-shadow: var(--shadow-paper);
+}
+
+.shadow-card {
+  box-shadow: var(--shadow-card);
+}
+
+.shadow-popover {
+  box-shadow: var(--shadow-popover);
+}
+
+/* 现代精装书封折痕线 */
+.book-cover-spine {
+  position: relative;
+}
+.book-cover-spine::before {
+  content: '';
+  position: absolute;
+  left: 6px;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: rgba(27, 30, 43, 0.14);
+}
+.theme-dark .book-cover-spine::before {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+/* 横向单行工具栏隐藏滚动条 */
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* 自定义轻量滚动条 */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(134, 142, 165, 0.30);
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(64, 73, 200, 0.45);
+}
+.theme-dark ::-webkit-scrollbar-thumb {
+  background: rgba(116, 126, 150, 0.32);
+}
+.theme-dark ::-webkit-scrollbar-thumb:hover {
+  background: rgba(124, 133, 255, 0.50);
+}
+
+/* Tiptap 正文纸面排版样式（针对 4~8 小时连载写作护眼打磨） */
+.luobi-editor .ProseMirror {
+  outline: none;
+  min-height: 540px;
+  line-height: 1.94;
+  font-size: 16.5px;
+  letter-spacing: 0.015em;
+  color: var(--text-primary);
+  caret-color: var(--brand);
+  word-break: break-word;
+}
+
+.luobi-editor .ProseMirror p {
+  margin: 0 0 0.85em 0;
+}
+
+.luobi-editor.luobi-indent .ProseMirror p {
+  text-indent: 2em;
+}
+
+.luobi-editor .ProseMirror h1 {
+  font-size: 1.5em;
+  font-weight: 700;
+  margin: 0.85em 0 0.55em;
+  text-indent: 0 !important;
+}
+
+.luobi-editor .ProseMirror h2 {
+  font-size: 1.25em;
+  font-weight: 600;
+  margin: 0.75em 0 0.45em;
+  text-indent: 0 !important;
+}
+
+.luobi-editor .ProseMirror h3 {
+  font-size: 1.1em;
+  font-weight: 600;
+  margin: 0.65em 0 0.4em;
+  text-indent: 0 !important;
+}
+
+.luobi-editor .ProseMirror ul {
+  list-style: disc;
+  padding-left: 1.6em;
+  margin: 0.45em 0 0.85em;
+}
+
+.luobi-editor .ProseMirror ol {
+  list-style: decimal;
+  padding-left: 1.6em;
+  margin: 0.45em 0 0.85em;
+}
+
+.luobi-editor .ProseMirror blockquote {
+  border-left: 3px solid var(--brand);
+  padding-left: 1em;
+  margin: 0.65em 0;
+  color: var(--text-secondary);
+}
+
+.luobi-editor .ProseMirror p.is-editor-empty:first-child::before {
+  content: attr(data-placeholder);
+  float: left;
+  color: var(--text-muted);
+  pointer-events: none;
+  height: 0;
+  text-indent: 0;
+}
+
+/* 右侧小豹输入框 Mention @ 胶囊样式 */
+.xiaobao-input .ProseMirror {
+  outline: none;
+  min-height: 64px;
+  max-height: 180px;
+  overflow-y: auto;
+  font-size: 13.5px;
+  line-height: 1.65;
+  color: var(--text-primary);
+  caret-color: var(--brand);
+}
+
+.xiaobao-input .ProseMirror p {
+  margin: 0;
+}
+
+.xiaobao-input .ProseMirror p.is-editor-empty:first-child::before {
+  content: attr(data-placeholder);
+  float: left;
+  color: var(--text-muted);
+  pointer-events: none;
+  height: 0;
+}
+
+.xiaobao-mention-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  background: var(--brand-soft);
+  color: var(--brand);
+  border: 1px solid var(--brand-border);
+  border-radius: 6px;
+  padding: 0 6px;
+  margin: 0 2px;
+  font-size: 12px;
+  font-weight: 500;
+  vertical-align: baseline;
+  user-select: all;
+}
+
+/* 内联红绿 Diff 对比块 */
+.luobi-diff-del {
+  background: var(--diff-del-bg);
+  color: var(--diff-del-text);
+  text-decoration: line-through;
+  border-radius: 3px;
+  padding: 0 2px;
+}
+
+.luobi-diff-add {
+  background: var(--diff-add-bg);
+  color: var(--diff-add-text);
+  border-radius: 3px;
+  padding: 0 2px;
+}
+
+/* 登录页轻量点阵底纹与入场/按钮微动效（零动态 blur、零布局重排，确保 60~120fps 顺滑） */
+@keyframes login-card-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.login-ambient-bg {
+  background:
+    radial-gradient(640px 460px at 14% 18%, rgba(64, 73, 200, 0.11), transparent 72%),
+    radial-gradient(680px 520px at 86% 84%, rgba(117, 100, 232, 0.11), transparent 74%),
+    radial-gradient(460px 380px at 52% 48%, rgba(98, 144, 245, 0.06), transparent 70%),
+    var(--bg-app);
+}
+
+.theme-dark .login-ambient-bg {
+  background:
+    radial-gradient(640px 460px at 14% 18%, rgba(92, 102, 227, 0.18), transparent 72%),
+    radial-gradient(680px 520px at 86% 84%, rgba(127, 114, 255, 0.16), transparent 74%),
+    radial-gradient(460px 380px at 52% 48%, rgba(84, 126, 240, 0.09), transparent 70%),
+    var(--bg-app);
+}
+
+.login-grid-bg {
+  background-image: radial-gradient(rgba(64, 73, 200, 0.12) 1px, transparent 1px);
+  background-size: 28px 28px;
+  mask-image: radial-gradient(ellipse 76% 72% at 50% 48%, #000 30%, transparent 100%);
+  -webkit-mask-image: radial-gradient(ellipse 76% 72% at 50% 48%, #000 30%, transparent 100%);
+}
+
+.theme-dark .login-grid-bg {
+  background-image: radial-gradient(rgba(133, 142, 255, 0.16) 1px, transparent 1px);
+}
+
+.login-card-enter {
+  animation: login-card-enter 420ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+.login-btn-sheen {
+  position: relative;
+  overflow: hidden;
+}
+
+.login-btn-sheen::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    110deg,
+    transparent 20%,
+    rgba(255, 255, 255, 0.24) 48%,
+    transparent 76%
+  );
+  transform: translateX(-120%);
+  transition: transform 550ms cubic-bezier(0.22, 1, 0.36, 1);
+  pointer-events: none;
+}
+
+.login-btn-sheen:hover:not(:disabled)::after {
+  transform: translateX(120%);
+}
+
+/* 全站统一轻量交互微动效（仅合成层 transform / opacity，结束态归零为 none 且用 backwards，绝不残留 containing block 影响 fixed 弹窗） */
+@keyframes luobi-page-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes luobi-backdrop-enter {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes luobi-modal-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0) scale(0.972);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes luobi-drawer-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(28px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes luobi-popover-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 5px, 0) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes luobi-toast-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -6px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes luobi-stagger-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.luobi-page-enter {
+  animation: luobi-page-enter 230ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+.luobi-backdrop-enter {
+  animation: luobi-backdrop-enter 170ms ease-out backwards;
+}
+
+.luobi-modal-enter {
+  animation: luobi-modal-enter 220ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+.luobi-drawer-enter {
+  animation: luobi-drawer-enter 240ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+.luobi-popover-enter {
+  animation: luobi-popover-enter 170ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+.luobi-toast-enter {
+  animation: luobi-toast-enter 210ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+.luobi-stagger-item {
+  animation: luobi-stagger-enter 260ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+.luobi-card-interactive {
+  transition:
+    transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 200ms ease,
+    box-shadow 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 180ms ease;
+}
+
+.luobi-card-interactive:hover {
+  transform: translate3d(0, -2px, 0);
+  box-shadow: var(--shadow-paper);
+}
+
+.luobi-card-interactive:active {
+  transform: translate3d(0, 0, 0) scale(0.992);
+}
+
+.luobi-press {
+  transition:
+    transform 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 180ms ease,
+    border-color 180ms ease,
+    color 180ms ease,
+    box-shadow 180ms ease,
+    opacity 180ms ease;
+}
+
+.luobi-press:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+/* 小豹正在思考弹跳圆点（轻量合成层动效） */
+@keyframes luobi-thinking-dot {
+  0%, 80%, 100% {
+    transform: translate3d(0, 0, 0) scale(0.75);
+    opacity: 0.35;
+  }
+  40% {
+    transform: translate3d(0, -3px, 0) scale(1);
+    opacity: 1;
+  }
+}
+
+.luobi-thinking-dot {
+  animation: luobi-thinking-dot 1.25s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}

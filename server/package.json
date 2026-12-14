@@ -1,0 +1,40 @@
+{
+  "name": "@luobi/server",
+  "version": "1.0.4",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/index.js",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@ai-sdk/anthropic": "^4.0.0",
+    "@ai-sdk/google": "^4.0.0",
+    "@ai-sdk/openai": "^4.0.0",
+    "@ai-sdk/openai-compatible": "^3.0.0",
+    "@hono/node-server": "^1.14.1",
+    "@luobi/shared": "workspace:*",
+    "ai": "^7.1.4",
+    "better-sqlite3": "^13.2.0",
+    "chardet": "^2.1.0",
+    "docx": "^9.4.0",
+    "drizzle-orm": "^0.45.0",
+    "hono": "^4.7.6",
+    "iconv-lite": "^0.6.3",
+    "mammoth": "^1.9.0",
+    "unpdf": "^3.0.0",
+    "word-extractor": "^1.0.4",
+    "xlsx": "^0.18.5",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^7.6.13",
+    "@types/node": "^24.0.0",
+    "tsx": "^4.19.3",
+    "typescript": "^5.8.2",
+    "vitest": "^3.1.1"
+  }
+}

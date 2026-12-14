@@ -1,0 +1,20 @@
+{
+  "name": "luobi-chengzhang",
+  "version": "1.0.4",
+  "private": true,
+  "description": "落笔成章 — 百万字长篇小说 AI 创作工作台（右侧智能体：小豹）",
+  "type": "module",
+  "scripts": {
+    "dev": "pnpm --parallel --filter @luobi/server --filter @luobi/web dev",
+    "dev:server": "pnpm --filter @luobi/server dev",
+    "dev:web": "pnpm --filter @luobi/web dev",
+    "build": "pnpm --filter @luobi/shared build && pnpm --filter @luobi/web build && pnpm --filter @luobi/server build",
+    "start": "pnpm --filter @luobi/server start",
+    "typecheck": "pnpm --filter @luobi/shared typecheck && pnpm --filter @luobi/server typecheck && pnpm --filter @luobi/web typecheck",
+    "test": "pnpm --filter @luobi/shared build && pnpm --filter @luobi/shared test && pnpm --filter @luobi/server test"
+  },
+  "engines": {
+    "node": ">=22.0.0",
+    "pnpm": ">=9.0.0"
+  }
+}
