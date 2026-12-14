@@ -286,7 +286,7 @@ export function SkillsPage() {
             <span>技能库</span>
           </h1>
           <p className="text-xs text-ink-muted mt-0.5">
-            在右侧「小豹」对话底部可同时选用「正文写作要求」与「写作风格」，叠加控制写法、去 AI 味、文风与情绪节奏
+            可在小豹对话中搭配选用写作要求与写作风格
           </p>
         </div>
 

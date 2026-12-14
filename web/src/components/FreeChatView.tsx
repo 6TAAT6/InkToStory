@@ -1687,11 +1687,9 @@ export function FreeChatView({
                   <Lightbulb className="w-5 h-5" />
                 </div>
                 <div className="space-y-1">
-                  <h2 className="text-base font-semibold text-ink">自由对话 · 灵感与资料助手</h2>
-                  <p className="text-xs text-ink-muted max-w-md mx-auto leading-relaxed">
-                    和小豹创作完全独立：不占用写书并发、不主动改动稿件。
-                    {canUseWebSearch ? '打开下方「联网搜索」即可实时查阅资料，' : ''}
-                    聊出好点子可直接点「存灵感」收进书库。
+                  <h2 className="text-base font-semibold text-ink">自由对话</h2>
+                  <p className="text-xs text-ink-muted">
+                    {canUseWebSearch ? '聊脑洞、查资料，不改动稿件' : '随时聊脑洞，不改动稿件'}
                   </p>
                 </div>
                 <div className="flex flex-wrap justify-center gap-2 pt-2">
@@ -2028,9 +2026,7 @@ export function FreeChatView({
                   }
                 }}
                 placeholder={
-                  contextWork
-                    ? '随便聊灵感、查资料或问问题，点 @ 可按需引用本书资料…'
-                    : '随便聊灵感、查历史考据或专业知识，Enter 发送，Shift+Enter 换行…'
+                  contextWork ? '随便聊点什么，@ 可引用本书资料…' : '随便聊点什么…'
                 }
                 className="w-full resize-none bg-transparent text-[13.5px] text-ink placeholder:text-ink-muted focus:outline-none leading-relaxed"
               />

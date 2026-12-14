@@ -751,7 +751,7 @@ export function TrendsPage({ onOpenWork }: TrendsPageProps) {
             </span>
           </h1>
           <p className="text-xs text-ink-muted mt-1">
-            直连番茄、起点、七猫、纵横、书旗公开榜单 · 实时追踪热度与升降异动，支持多维雷达筛选与一键建书
+            实时追踪五大平台榜单热度，支持一键建书
           </p>
         </div>
 

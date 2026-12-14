@@ -47,7 +47,7 @@ export function SubmissionsPage() {
             <span>交稿中心</span>
           </h1>
           <p className="text-xs text-ink-muted mt-0.5">
-            每次交稿都会留存当时的整书版本，之后继续改稿不会影响已交稿件，可随时下载 TXT 或 Word。
+            自动留存每次交稿的整书版本，支持下载 TXT 或 Word
           </p>
         </div>
         <button
