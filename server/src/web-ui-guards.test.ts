@@ -166,4 +166,24 @@ describe('前端 UI 布局与弹窗防回归守卫', () => {
     expect(hasDirty()).toBe(false);
     expect(savedHistory).toEqual(['乙', '甲']);
   });
+
+  it('小豹/自由对话/防吃书审稿统一接入安全 Markdown 排版组件，且后端禁止将工作台操作记录拼入历史 assistant 消息', () => {
+    const formattedSrc = readFileSync(resolve(webSrcDir, 'components/FormattedAiText.tsx'), 'utf8');
+    expect(formattedSrc).not.toMatch(/dangerouslySetInnerHTML/);
+
+    for (const rel of [
+      'components/XiaobaoPanel.tsx',
+      'components/FreeChatView.tsx',
+      'components/EditorAiPanel.tsx',
+    ]) {
+      const src = readFileSync(resolve(webSrcDir, rel), 'utf8');
+      expect(src, `${rel} 必须使用统一的 FormattedAiText 渲染非入稿 AI 回复`).toContain('FormattedAiText');
+    }
+
+    const chatRouteSrc = readFileSync(resolve(here, 'routes/chat.ts'), 'utf8');
+    expect(
+      chatRouteSrc,
+      '禁止把 [工作台操作记录：...] 直接拼进历史 assistant 消息内容，请通过系统背景区传递并在落库前清洗',
+    ).not.toMatch(/contentText\s*=\s*`\$\{contentText\}\\n\[工作台操作记录/);
+  });
 });

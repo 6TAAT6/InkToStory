@@ -3,6 +3,7 @@ import {
   cleanAiOutputForEditor,
   extractEditorDraft,
   splitDraftDisplaySegments,
+  stripLeakedWorkspaceActionLog,
 } from './draft-extract.js';
 
 describe('小豹入稿内容智能提取与清洗', () => {
@@ -205,5 +206,28 @@ describe('小豹入稿内容智能提取与清洗', () => {
     const outRes = extractEditorDraft(outlineRaw, 'outline_or_note');
     expect(outRes.strippedNoise).toBe(true);
     expect(outRes.text).toBe('守山人独眼微眯，第一次正眼打量这个十七岁的少年。');
+  });
+
+  it('精准剥离模型误仿写的「[工作台操作记录：...]」及其流式未闭合变体，且不误伤正常正文', () => {
+    const leaked = `8. **第十六章《砚香馆重新开张》**（2,120 字）：明确采购验收与后厨出入规矩，衔接第二卷《一店成名》。
+[工作台操作记录：《第九章 债主的饭局》：写入正文（3,008 字）（已写入）；《第十六章 砚香馆重新开张》：写入正文（2,120 字）（已写入）]`;
+    expect(stripLeakedWorkspaceActionLog(leaked)).toBe(
+      '8. **第十六章《砚香馆重新开张》**（2,120 字）：明确采购验收与后厨出入规矩，衔接第二卷《一店成名》。',
+    );
+
+    const streamingHalf = '已补写完成。\n[工作台操作记录：《第十章》：写入正文';
+    expect(stripLeakedWorkspaceActionLog(streamingHalf, { isStreaming: true })).toBe('已补写完成。');
+
+    const streamingPrefix = '已补写完成。\n[工作台';
+    expect(stripLeakedWorkspaceActionLog(streamingPrefix, { isStreaming: true })).toBe('已补写完成。');
+
+    const normalNovel = '茶馆墙上贴着一张告示：[今日休业，明日照常营业]。\n【卷末批注】他推门走了出去。';
+    expect(stripLeakedWorkspaceActionLog(normalNovel)).toBe(normalNovel);
+
+    const draftWithLeaked =
+      '灶火渐暗，铁锅里的红油仍在微微作响。\n[工作台操作记录：《第一章》：写入正文（20 字）（已写入）]';
+    expect(extractEditorDraft(draftWithLeaked, 'manuscript').text).toBe(
+      '灶火渐暗，铁锅里的红油仍在微微作响。',
+    );
   });
 });

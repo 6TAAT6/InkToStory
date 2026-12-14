@@ -840,4 +840,67 @@ describe('小豹后台创作、跨槽重连和停止', () => {
     chunk(req5.res, { content: '收到，先去补足第三章。' }, 'stop');
     while (!(await r3.reader.read()).done) { /* 读完 */ }
   });
+
+  it('【防回归】历史工作台操作记录绝不拼入 assistant 历史消息以防模型复读，且模型误输出的伪造记录落库前自动剥离', async () => {
+    const { workId, sessionId, chapterId } = await book('操作记录防复读');
+
+    // 第一轮执行一次写章操作，且模拟模型在回复末尾意外仿写了 [工作台操作记录：...]
+    const r1 = await start(sessionId, { prompt: '帮我更新第一章正文' });
+    const req0 = await upstream(0);
+    chunk(req0.res, {
+      tool_calls: [{
+        index: 0, id: 'w1', type: 'function',
+        function: {
+          name: 'update_chapter',
+          arguments: JSON.stringify({ chapterId, contentText: '红油锅底翻滚不息。' }),
+        },
+      }],
+    });
+    chunk(req0.res, {}, 'tool_calls');
+    const req1 = await upstream(1);
+    chunk(
+      req1.res,
+      {
+        content:
+          '已完成第一章写入。\n[工作台操作记录：《第一章》：写入正文（9 字）（已写入）]',
+      },
+      'stop',
+    );
+    while (!(await r1.reader.read()).done) { /* 读完 */ }
+
+    // 1. 落库后的回复应已剥离伪造的 [工作台操作记录：...]
+    const { messages } = await json(`/chat/sessions/${sessionId}/messages`);
+    const firstReply = messages.find((m: { role: string }) => m.role === 'assistant');
+    expect(firstReply.contentText).toBe('已完成第一章写入。');
+    expect(firstReply.contentText).not.toContain('工作台操作记录');
+
+    // 2. 即使老数据库里已有被旧版污染的历史 assistant 文本，第二轮发给上游时也必须清洗且只通过 system 传递近期操作
+    a.dbCtx.sqlite
+      .prepare('UPDATE chat_messages SET content_text = ? WHERE id = ?')
+      .run(
+        '历史遗留汇报。\n[工作台操作记录：《第一章》：写入正文（9 字）（已写入）]',
+        firstReply.id,
+      );
+
+    const r2 = await start(sessionId, { prompt: '再帮我看看接下来怎么写' });
+    const req2 = await upstream(2);
+    const parsedReq2 = JSON.parse(req2.body) as {
+      messages: Array<{ role: string; content: unknown }>;
+    };
+    const systemMsg = parsedReq2.messages.find((m) => m.role === 'system');
+    const assistantMsgs = parsedReq2.messages.filter((m) => m.role === 'assistant');
+
+    expect(typeof systemMsg?.content === 'string' ? systemMsg.content : '').toContain(
+      '本会话近期工作台已执行操作',
+    );
+    expect(typeof systemMsg?.content === 'string' ? systemMsg.content : '').toContain('写入正文');
+    expect(assistantMsgs.length).toBeGreaterThan(0);
+    for (const am of assistantMsgs) {
+      const text = typeof am.content === 'string' ? am.content : JSON.stringify(am.content);
+      expect(text).not.toContain('工作台操作记录');
+    }
+
+    chunk(req2.res, { content: '下一章可以从婚宴订单切入。' }, 'stop');
+    while (!(await r2.reader.read()).done) { /* 读完 */ }
+  });
 });

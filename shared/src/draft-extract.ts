@@ -436,6 +436,37 @@ function detectCommentaryOnly(text: string, mode: DraftTargetMode): boolean {
   return false;
 }
 
+const LEAKED_ACTION_LOG_CLOSED_RE =
+  /[ \t]*[\[【]\s*工作台操作记录\s*[:：](?:(?!\n\n)[\s\S])*?[\]】][ \t]*/g;
+const LEAKED_ACTION_LOG_UNCLOSED_TAIL_RE =
+  /[ \t]*[\[【]\s*工作台操作记录\s*[:：](?:(?!\n\n)[\s\S])*$/;
+const LEAKED_ACTION_LOG_STREAM_PREFIX_RE =
+  /(?:^|\n)[ \t]*[\[【]\s*工作(?:台(?:操(?:作(?:记(?:录(?:\s*[:：]?)?)?)?)?)?)?$/;
+
+/**
+ * 清除模型误仿写进回复正文的「[工作台操作记录：...]」系统痕迹：
+ * - 工作台操作记录已由前端独立卡片展示，绝不应混入回复正文、复制结果或入稿内容；
+ * - 兼容中英文方括号与冒号、单行/多行及流式末尾未闭合片段，不误伤正常小说正文。
+ */
+export function stripLeakedWorkspaceActionLog(
+  raw: string,
+  options?: { isStreaming?: boolean },
+): string {
+  const normalized = normalizeNewlines(raw);
+  if (!normalized) return '';
+  if (!normalized.includes('工作') && !normalized.includes('工作台操作记录')) {
+    return normalized;
+  }
+
+  let cleaned = normalized.replace(LEAKED_ACTION_LOG_CLOSED_RE, '');
+  cleaned = cleaned.replace(LEAKED_ACTION_LOG_UNCLOSED_TAIL_RE, '');
+  if (options?.isStreaming) {
+    cleaned = cleaned.replace(LEAKED_ACTION_LOG_STREAM_PREFIX_RE, '');
+  }
+  cleaned = cleaned.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n');
+  return options?.isStreaming ? cleaned.replace(/^\n+/, '').trimEnd() : cleaned.trim();
+}
+
 /**
  * 从小豹的回复中精准剥离多余对话、审稿报告和收尾建议，只保留可写入编辑区的纯净正文或大纲。
  */
@@ -443,7 +474,7 @@ export function extractEditorDraft(
   raw: string,
   mode: DraftTargetMode = 'manuscript',
 ): ExtractedDraftResult {
-  const normalized = normalizeNewlines(raw).trim();
+  const normalized = stripLeakedWorkspaceActionLog(raw).trim();
   if (!normalized) {
     return {
       text: '',

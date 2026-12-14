@@ -1,5 +1,5 @@
 /** 默认应用版本号（与根 package.json 保持一致） */
-export const DEFAULT_APP_VERSION = '1.0.4';
+export const DEFAULT_APP_VERSION = '1.0.5';
 
 export interface ParsedSemver {
   major: number;

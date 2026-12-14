@@ -19,9 +19,9 @@ function readRootVersion(): string {
       return pkg.version.trim().replace(/^[vV]/, '');
     }
   } catch {
-    // 读取失败时回退 1.0.4
+    // 读取失败时回退 1.0.5
   }
-  return '1.0.4';
+  return '1.0.5';
 }
 
 function createBuildId(version: string, isBuild: boolean): string {

@@ -52,6 +52,7 @@ import {
 } from '../lib/api';
 import { useAppVersion } from '../stores/version';
 import { CustomSelect } from './CustomSelect';
+import { FormattedAiText } from './FormattedAiText';
 import { ModalPortal } from './ModalPortal';
 
 const LAST_INSPIRATION_WORK_KEY = 'luobi_free_chat_last_inspiration_work_id';
@@ -94,53 +95,19 @@ function resolveModelId(
   return def?.id ?? '';
 }
 
-/** 轻量安全的纯文本段落与粗体/代码行内渲染，不引入 dangerouslySetInnerHTML */
-function renderFormattedLine(line: string, lineKey: string) {
-  const tokens = line.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
+const MessageContent = React.memo(function MessageContent({
+  text,
+  isStreaming = false,
+}: {
+  text: string;
+  isStreaming?: boolean;
+}) {
   return (
-    <React.Fragment key={lineKey}>
-      {tokens.map((part, idx) => {
-        if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
-          return (
-            <strong key={idx} className="font-semibold text-ink">
-              {part.slice(2, -2)}
-            </strong>
-          );
-        }
-        if (part.startsWith('`') && part.endsWith('`') && part.length > 2) {
-          return (
-            <code
-              key={idx}
-              className="px-1 py-0.5 rounded bg-paper border border-line text-[12px] font-mono text-ink"
-            >
-              {part.slice(1, -1)}
-            </code>
-          );
-        }
-        return <React.Fragment key={idx}>{part}</React.Fragment>;
-      })}
-    </React.Fragment>
-  );
-}
-
-const MessageContent = React.memo(function MessageContent({ text }: { text: string }) {
-  const lines = text.split('\n');
-  return (
-    <div className="space-y-1.5 text-[13.5px] leading-relaxed text-ink whitespace-pre-wrap break-words">
-      {lines.map((line, i) => {
-        const trimmed = line.trim();
-        if (!trimmed) return <div key={i} className="h-1.5" />;
-        const headingMatch = /^(#{1,3})\s+(.+)$/.exec(trimmed);
-        if (headingMatch) {
-          return (
-            <div key={i} className="font-semibold text-ink pt-1">
-              {renderFormattedLine(headingMatch[2]!, `h-${i}`)}
-            </div>
-          );
-        }
-        return <div key={i}>{renderFormattedLine(line, `l-${i}`)}</div>;
-      })}
-    </div>
+    <FormattedAiText
+      text={text}
+      isStreaming={isStreaming}
+      className="text-[13.5px] leading-relaxed text-ink"
+    />
   );
 });
 
@@ -1903,7 +1870,7 @@ export function FreeChatView({
                       </div>
                     )}
                     {streamingMsg.contentText ? (
-                      <MessageContent text={streamingMsg.contentText} />
+                      <MessageContent text={streamingMsg.contentText} isStreaming />
                     ) : (
                       !searchBanner && (
                         <div className="flex items-center gap-2 text-xs text-ink-muted">

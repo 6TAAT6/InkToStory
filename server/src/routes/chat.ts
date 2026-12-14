@@ -9,6 +9,7 @@ import {
   QuickAiActionSchema,
   countNovelWords,
   estimateTokens,
+  stripLeakedWorkspaceActionLog,
   type AgentActionItemDTO,
   type AgentWorkChangeScope,
   type AttachmentRef,
@@ -1494,23 +1495,25 @@ export function createChatRoutes(
       historyRows.length > 0
         ? getAgentActionsBySession(db, sessionId)
         : new Map<string, AgentActionItemDTO[]>();
+    const actionStatusLabel: Record<string, string> = {
+      applied: '已写入',
+      undone: '已被作者撤销',
+      pending_confirm: '待作者确认删除',
+      confirmed: '已确认删除',
+      cancelled: '作者已取消删除',
+      failed: '失败',
+    };
+    const recentWorkspaceActionLines: string[] = [];
     const historyTurns: HistoryTurnInput[] = historyRows.map((m) => {
       let contentText = m.contentText;
       if (m.role === 'assistant') {
+        // 清洗老会话历史回复中模型可能已仿写落库的「[工作台操作记录：...]」，切断多轮上下文传染
+        contentText = stripLeakedWorkspaceActionLog(contentText);
         const msgActions = (historyActionsByMsg.get(m.id) ?? []).filter((a) => a.kind !== 'read');
-        if (msgActions.length > 0) {
-          const statusLabel: Record<string, string> = {
-            applied: '已写入',
-            undone: '已被作者撤销',
-            pending_confirm: '待作者确认删除',
-            confirmed: '已确认删除',
-            cancelled: '作者已取消删除',
-            failed: '失败',
-          };
-          const lines = msgActions
-            .slice(0, 15)
-            .map((a) => `${a.summary}（${statusLabel[a.status] ?? a.status}）`);
-          contentText = `${contentText}\n[工作台操作记录：${lines.join('；')}]`;
+        for (const a of msgActions) {
+          recentWorkspaceActionLines.push(
+            `- ${a.summary}（${actionStatusLabel[a.status] ?? a.status}）`,
+          );
         }
       }
       return {
@@ -1529,6 +1532,26 @@ export function createChatRoutes(
       Math.min(target.maxOutputTokens, Math.floor(target.contextLimit * 0.4)),
     );
     const rawAvailableInput = Math.max(512, target.contextLimit - effectiveMaxOutput);
+
+    // 近期工作台写操作仅通过系统背景区提供给模型核对状态，绝不拼入 assistant 历史消息以防模型照抄复读
+    const recentWorkspaceActionsGuide = (() => {
+      if (mode !== 'novel_assistant' || recentWorkspaceActionLines.length === 0) return '';
+      const maxActionGuideTokens = Math.min(600, Math.floor(rawAvailableInput * 0.1));
+      if (maxActionGuideTokens < 80) return '';
+      const header =
+        '【本会话近期工作台已执行操作（仅系统状态参考，前端卡片已展示；回复正文中严禁仿写或输出“[工作台操作记录：...]”）】';
+      const picked: string[] = [];
+      let used = estimateTokens(header);
+      for (const line of recentWorkspaceActionLines.slice(-20).reverse()) {
+        const cost = estimateTokens(line) + 2;
+        if (used + cost > maxActionGuideTokens) break;
+        picked.push(line);
+        used += cost;
+      }
+      if (picked.length === 0) return '';
+      picked.reverse();
+      return [header, ...picked].join('\n');
+    })();
 
     const getToolDefOverhead = (readOnlyOnly: boolean): number => {
       if (readOnlyOnly && cachedToolDefTokensReadOnly !== null) return cachedToolDefTokensReadOnly;
@@ -1582,7 +1605,8 @@ export function createChatRoutes(
         estimateTokens(candidateToolGuide) +
         estimateTokens(candidateVisionGuide) +
         estimateTokens(candidateDocGuide) +
-        estimateTokens(chapterGuide);
+        estimateTokens(chapterGuide) +
+        estimateTokens(recentWorkspaceActionsGuide);
       const remainingForConversation =
         rawAvailableInput -
         candidateToolDefs -
@@ -1598,7 +1622,7 @@ export function createChatRoutes(
     }
 
     const buildDynamicSystemExtras = (toolsOn: boolean, smallWindowNotice: boolean, core = ''): string => {
-      const pieces = [chapterGuide, core].filter(Boolean);
+      const pieces = [chapterGuide, recentWorkspaceActionsGuide, core].filter(Boolean);
       if (toolsOn) {
         pieces.push(
           isImageOnlyIntent ? XIAOBAO_READONLY_TOOL_SYSTEM_GUIDE : XIAOBAO_TOOL_SYSTEM_GUIDE,
@@ -1931,9 +1955,11 @@ export function createChatRoutes(
         // 失权执行者严禁更新消息或会话，避免覆盖新槽撤销或崩溃对账后的记录
         if (!owned) return false;
         const hasActions = Boolean(agentTools?.getExecutedActionCount());
-        const hitStepCapWithoutSummary = stepCountExecuted >= MAX_TOOL_STEPS && !state.contentText.trim() && hasActions;
-        const finalContentText = state.contentText.trim()
-          ? state.contentText
+        const sanitizedModelText = stripLeakedWorkspaceActionLog(state.contentText);
+        const hitStepCapWithoutSummary =
+          stepCountExecuted >= MAX_TOOL_STEPS && !sanitizedModelText.trim() && hasActions;
+        const finalContentText = sanitizedModelText.trim()
+          ? sanitizedModelText
           : hitStepCapWithoutSummary
             ? '本轮已连续完成多步工作台操作并全部安全保存；如果还有剩余项未处理，直接回复「继续」即可接着完成。'
             : hasActions

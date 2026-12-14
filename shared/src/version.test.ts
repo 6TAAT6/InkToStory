@@ -9,12 +9,12 @@ import {
 } from './version.js';
 
 describe('版本语义与兼容判定工具', () => {
-  it('默认版本号为 1.0.4 且展示格式为 V1.0.4', () => {
-    expect(DEFAULT_APP_VERSION).toBe('1.0.4');
-    expect(formatDisplayVersion('1.0.4')).toBe('V1.0.4');
+  it('默认版本号为 1.0.5 且展示格式为 V1.0.5', () => {
+    expect(DEFAULT_APP_VERSION).toBe('1.0.5');
+    expect(formatDisplayVersion('1.0.5')).toBe('V1.0.5');
     expect(formatDisplayVersion('v1.2.3')).toBe('V1.2.3');
     expect(formatDisplayVersion('V2.0.1-rc.1')).toBe('V2.0.1');
-    expect(formatDisplayVersion('invalid')).toBe('V1.0.4');
+    expect(formatDisplayVersion('invalid')).toBe('V1.0.5');
   });
 
   it('normalizeVersion 与 parseSemver 正确处理边界输入', () => {

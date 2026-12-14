@@ -28,6 +28,7 @@ import {
   type QuickAiAction,
 } from '@luobi/shared';
 import { CustomSelect } from './CustomSelect';
+import { FormattedAiText } from './FormattedAiText';
 
 const ACTION_META: Record<
   QuickAiAction,
@@ -402,9 +403,12 @@ export function EditorAiPanel({
                 <>
                   {state.diffOpened && isFinished ? (
                     commentaryText ? (
-                      <div className="max-h-40 overflow-y-auto rounded-xl border border-line bg-paper px-3.5 py-2.5 text-xs text-ink-secondary whitespace-pre-wrap leading-relaxed">
-                        <div className="font-semibold text-ink mb-1">修改要点</div>
-                        {commentaryText}
+                      <div className="max-h-40 overflow-y-auto rounded-xl border border-line bg-paper px-3.5 py-2.5 text-xs text-ink-secondary leading-relaxed">
+                        <div className="font-semibold text-ink mb-1.5">修改要点</div>
+                        <FormattedAiText
+                          text={commentaryText}
+                          className="text-xs leading-relaxed text-ink-secondary"
+                        />
                       </div>
                     ) : (
                       <div className="text-xs text-ink-secondary">
@@ -421,7 +425,7 @@ export function EditorAiPanel({
 
               {/* 防吃书审稿：完整审稿报告 + 可选修改示范 */}
               {state.action === 'review' && (
-                <div className="max-h-72 overflow-y-auto rounded-xl border border-line bg-paper px-4 py-3 text-xs sm:text-[13px] text-ink whitespace-pre-wrap leading-[1.8] space-y-2.5">
+                <div className="max-h-72 overflow-y-auto rounded-xl border border-line bg-paper px-4 py-3 text-xs sm:text-[13px] text-ink leading-[1.8] space-y-2.5">
                   {displaySegments.map((seg, i) =>
                     seg.kind === 'draft' ? (
                       <div
@@ -434,7 +438,12 @@ export function EditorAiPanel({
                         <div className="whitespace-pre-wrap text-ink">{seg.content}</div>
                       </div>
                     ) : (
-                      <div key={`t-${i}`}>{seg.content}</div>
+                      <FormattedAiText
+                        key={`t-${i}`}
+                        text={seg.content}
+                        isStreaming={state.streaming && i === displaySegments.length - 1}
+                        className="text-xs sm:text-[13px] leading-[1.8] text-ink"
+                      />
                     ),
                   )}
                 </div>

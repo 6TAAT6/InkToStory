@@ -60,6 +60,7 @@ import {
   reduceChatScrollOnScroll,
   reduceChatScrollOnUserIntentDown,
   reduceChatScrollOnUserIntentUp,
+  stripLeakedWorkspaceActionLog,
   type AgentActionItemDTO,
   type AgentAffectedTargetDTO,
   type AgentWorkChangeScope,
@@ -91,6 +92,7 @@ import {
   type StreamChatEvent,
 } from '../lib/api';
 import { AgentActionsCard } from './AgentActionsCard';
+import { FormattedAiText } from './FormattedAiText';
 import {
   cleanAiOutputForEditor,
   extractEditorDraft,
@@ -394,15 +396,12 @@ const AssistantBody = React.memo(function AssistantBody({
   const hasDraftCard = segments.some((s) => s.kind === 'draft');
   if (!hasDraftCard) {
     return (
-      <div className="text-[13.5px] leading-[1.82] whitespace-pre-wrap break-words text-ink">
-        {segments.map((s) => s.content).join('\n\n')}
-        {isStreaming && (
-          <span
-            aria-hidden="true"
-            className="inline-block w-[2px] h-[14px] ml-0.5 align-[-2px] rounded-full bg-brand animate-pulse"
-          />
-        )}
-      </div>
+      <FormattedAiText
+        text={segments.map((s) => s.content).join('\n\n')}
+        isStreaming={isStreaming}
+        stripWorkspaceActionLog
+        className="text-[13.5px] leading-[1.82] text-ink"
+      />
     );
   }
 
@@ -411,9 +410,13 @@ const AssistantBody = React.memo(function AssistantBody({
       {segments.map((seg, idx) => {
         if (seg.kind === 'text') {
           return (
-            <div key={`t-${idx}`} className="whitespace-pre-wrap">
-              {seg.content}
-            </div>
+            <FormattedAiText
+              key={`t-${idx}`}
+              text={seg.content}
+              isStreaming={isStreaming && idx === segments.length - 1}
+              stripWorkspaceActionLog
+              className="text-[13.5px] leading-[1.82] text-ink"
+            />
           );
         }
         const copyKey = `${msgId || 'stream'}-draft-${idx}`;
@@ -804,7 +807,8 @@ const ChatMessageItem = React.memo(function ChatMessageItem({
 }: ChatMessageItemProps) {
   const collapsedPreview = useMemo(() => {
     if (!isMsgCollapsed || msg.role === 'user') return '';
-    return cleanAiOutputForEditor(msg.contentText, draftTargetMode) || msg.contentText;
+    const sanitized = stripLeakedWorkspaceActionLog(msg.contentText);
+    return cleanAiOutputForEditor(sanitized, draftTargetMode) || sanitized;
   }, [isMsgCollapsed, msg.role, msg.contentText, draftTargetMode]);
 
   if (msg.role === 'user') {
@@ -3992,11 +3996,12 @@ export const XiaobaoPanel = React.memo(
 
   const handleCopy = useCallback(
     async (id: string, rawText: string, directCleanText?: string) => {
+      const sanitizedRaw = stripLeakedWorkspaceActionLog(rawText);
       const clean =
         directCleanText !== undefined
           ? directCleanText.trim()
-          : cleanAiOutputForEditor(rawText, draftTargetMode);
-      await navigator.clipboard.writeText(clean || rawText.trim());
+          : cleanAiOutputForEditor(sanitizedRaw, draftTargetMode);
+      await navigator.clipboard.writeText(clean || sanitizedRaw.trim());
       setCopiedId(id);
       setTimeout(() => {
         setCopiedId((prev) => (prev === id ? '' : prev));
@@ -4010,7 +4015,10 @@ export const XiaobaoPanel = React.memo(
 
   const handleExtractSettingsFromMsg = useCallback(
     (replyText: string) => {
-      onExtractSettingsFromReply(replyText, selectedModelIdRef.current || null);
+      onExtractSettingsFromReply(
+        stripLeakedWorkspaceActionLog(replyText),
+        selectedModelIdRef.current || null,
+      );
     },
     [onExtractSettingsFromReply],
   );
