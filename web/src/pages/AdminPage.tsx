@@ -650,15 +650,10 @@ export function AdminPage() {
   return (
     <div className="flex-1 p-6 sm:p-7 max-w-[1280px] w-full mx-auto space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-[20px] font-semibold tracking-tight text-ink flex items-center gap-2">
-            <Settings className="w-5 h-5 text-brand" />
-            <span>管理员后台配置</span>
-          </h1>
-          <p className="text-xs text-ink-muted mt-0.5">
-            统一管理中转站/官方多模型通道、封面生图接口、作者账号与外部交稿对接（所有密钥均加密落库，作者端不可见）
-          </p>
-        </div>
+        <h1 className="text-[20px] font-semibold tracking-tight text-ink flex items-center gap-2">
+          <Settings className="w-5 h-5 text-brand" />
+          <span>管理员后台配置</span>
+        </h1>
 
         <div className="flex flex-wrap bg-subtle border border-line rounded-xl p-1 gap-1">
           {([
@@ -734,12 +729,7 @@ export function AdminPage() {
         <div className="space-y-5">
           <section className="bg-paper rounded-xl border border-line shadow-card p-5 space-y-4">
             <div className="flex items-center justify-between gap-3">
-              <div>
-                <h2 className="text-sm font-semibold text-ink">一、API 通道（中转站 / 官方）</h2>
-                <p className="text-[11px] text-ink-muted mt-0.5">
-                  中转站推荐使用 OpenAI 兼容协议；支持原生 Claude / Gemini / OpenAI Responses 通道
-                </p>
-              </div>
+              <h2 className="text-sm font-semibold text-ink">一、API 通道（中转站 / 官方）</h2>
               <button
                 type="button"
                 onClick={() => {
@@ -762,7 +752,7 @@ export function AdminPage() {
 
             {providers.length === 0 ? (
               <div className="text-xs text-ink-muted py-6 text-center border border-dashed border-line-strong rounded-xl">
-                暂未配置 API 通道，请先点击「新增通道」填入你的中转站地址与密钥。
+                暂未配置 API 通道
               </div>
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -850,9 +840,9 @@ export function AdminPage() {
           <section className="bg-paper rounded-xl border border-line shadow-card p-5 space-y-4">
             <div className="flex items-center justify-between gap-3">
               <div>
-                <h2 className="text-sm font-semibold text-ink">二、可用模型清单（对作者端开放）</h2>
+                <h2 className="text-sm font-semibold text-ink">二、可用模型清单</h2>
                 <p className="text-[11px] text-ink-muted mt-0.5">
-                  建议指定一个「默认写作模型」（主力文笔）和一个「默认记忆模型」（便宜快速，负责后台整理章摘要）
+                  可分别指定默认写作与默认记忆模型
                 </p>
               </div>
               <button
@@ -883,7 +873,7 @@ export function AdminPage() {
 
             {models.length === 0 ? (
               <div className="text-xs text-ink-muted py-6 text-center border border-dashed border-line-strong rounded-xl">
-                暂未添加模型，添加后作者即可在「小豹」底部下拉选择。
+                暂未添加模型
               </div>
             ) : (
               <div className="overflow-x-auto">
@@ -996,15 +986,10 @@ export function AdminPage() {
         <div className="grid grid-cols-1 lg:grid-cols-5 gap-5 items-start">
           <section className="lg:col-span-3 bg-paper rounded-xl border border-line shadow-card p-6 space-y-5">
             <div className="flex flex-wrap items-start justify-between gap-3">
-              <div>
-                <h2 className="text-sm font-semibold text-ink flex items-center gap-1.5">
-                  <Sparkles className="w-4 h-4 text-brand" />
-                  <span>专用作品封面生图接口（主备双通道）</span>
-                </h2>
-                <p className="text-xs text-ink-muted mt-1 leading-relaxed">
-                  可直接关联已接入的 API 通道（自动复用密钥，免重复填写）。主力模型出错时会自动切换到备用模型继续绘制，也支持一键互换主备。
-                </p>
-              </div>
+              <h2 className="text-sm font-semibold text-ink flex items-center gap-1.5">
+                <Sparkles className="w-4 h-4 text-brand" />
+                <span>专用作品封面生图接口（主备双通道）</span>
+              </h2>
               <button
                 type="button"
                 onClick={handleSwapImageSlots}
@@ -1441,7 +1426,7 @@ export function AdminPage() {
           <div>
             <h2 className="text-sm font-semibold text-ink">正文工具全站默认设置</h2>
             <p className="text-xs text-ink-muted mt-0.5">
-              配置编辑器顶部「续写正文、推进剧情、纠错润色、防吃书审稿、润色选段」的全站默认模型（未指定时自动优先选用 Gemini4hy）与默认提示词；作者也可在个人设置中单独覆盖。
+              配置全站默认模型与提示词，作者可在个人设置中覆盖
             </p>
           </div>
           <EditorAiSettingsForm mode="admin" />
@@ -1467,11 +1452,9 @@ export function AdminPage() {
             <div>
               <h2 className="text-sm font-semibold text-ink flex items-center gap-2">
                 <Globe className="w-4 h-4 text-brand" />
-                <span>自由对话联网搜索配置</span>
+                <span>自由对话联网搜索</span>
               </h2>
-              <p className="text-xs text-ink-muted mt-1 leading-relaxed">
-                仅在「自由对话」中按需开启使用，不影响小豹深度写稿。默认内置免费的必应公开检索，开箱即用；也可随时切换为 Tavily、博查或 Serper 官方接口。
-              </p>
+              <p className="text-xs text-ink-muted mt-1">仅用于自由对话，不影响小豹写稿</p>
             </div>
             <label className="inline-flex items-center gap-2 text-xs font-medium text-ink shrink-0 cursor-pointer">
               <input
@@ -1727,9 +1710,8 @@ export function AdminPage() {
         <section className="bg-paper rounded-xl border border-line shadow-card p-6 max-w-xl">
           <h2 className="text-sm font-semibold text-ink mb-1">外部交稿对接</h2>
           <p className="text-xs text-ink-muted mb-4 leading-relaxed">
-            未启用时，作者交稿只在本地留存整书 TXT / Word 存档；启用并填写地址与签名密钥后，每次交稿会自动推送到外部审稿系统，并支持外部通过{' '}
-            <code className="bg-subtle text-ink px-1 py-0.5 rounded">POST /api/submissions/callback</code>{' '}
-            回传审稿结果。
+            启用后交稿将自动推送至外部系统，回调接口：{' '}
+            <code className="bg-subtle text-ink px-1 py-0.5 rounded">POST /api/submissions/callback</code>
           </p>
           <form onSubmit={saveWebhook} className="space-y-4">
             <label className="flex items-center gap-2 text-xs font-medium cursor-pointer text-ink">
@@ -1741,12 +1723,6 @@ export function AdminPage() {
               />
               <span>启用外部交稿同步推送</span>
             </label>
-
-            {!webhook.enabled && (
-              <div className="text-[11px] text-ink-muted bg-surface border border-line rounded-lg px-3 py-2">
-                当前未启用外部推送。勾选上方开关后可配置接收地址与签名密钥。
-              </div>
-            )}
 
             <div className={webhook.enabled ? '' : 'opacity-55'}>
               <label className="block text-xs text-ink-secondary mb-1">外部接收接口地址</label>
@@ -2147,8 +2123,8 @@ export function AdminPage() {
                   onChange={(val) => setURole(val as UserRole)}
                   className="w-full"
                   options={[
-                    { value: 'author', label: '作者（独立管理自己作品）' },
-                    { value: 'admin', label: '管理员（可配置通道与账号）' },
+                    { value: 'author', label: '作者' },
+                    { value: 'admin', label: '管理员' },
                   ]}
                 />
               </div>

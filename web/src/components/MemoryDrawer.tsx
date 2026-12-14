@@ -365,15 +365,10 @@ export function MemoryDrawer({
         onClick={(e) => e.stopPropagation()}
       >
         <div className="px-5 py-4 border-b border-line flex items-center justify-between">
-          <div>
-            <h3 className="text-sm font-semibold flex items-center gap-1.5">
-              <Brain className="w-4 h-4 text-ai-accent" />
-              <span>长篇记忆与伏笔本</span>
-            </h3>
-            <p className="text-[11px] mt-0.5 text-ink-muted">
-              小豹写长篇时会自动参考这些摘要和未回收伏笔；锁定后系统不会自动改动
-            </p>
-          </div>
+          <h3 className="text-sm font-semibold flex items-center gap-1.5">
+            <Brain className="w-4 h-4 text-ai-accent" />
+            <span>长篇记忆与伏笔本</span>
+          </h3>
           <button
             type="button"
             onClick={onClose}

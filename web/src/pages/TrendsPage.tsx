@@ -750,9 +750,6 @@ export function TrendsPage({ onOpenWork }: TrendsPageProps) {
               5 平台实时同步
             </span>
           </h1>
-          <p className="text-xs text-ink-muted mt-1">
-            实时追踪五大平台榜单热度，支持一键建书
-          </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -1125,11 +1122,6 @@ export function TrendsPage({ onOpenWork }: TrendsPageProps) {
                       正在刷新实时数据...
                     </span>
                   )}
-                  {filteredBooks.length > 0 && (
-                    <span className="text-[11px] text-ink-muted hidden sm:inline">
-                      框内滚动浏览
-                    </span>
-                  )}
                 </div>
               </div>
 
@@ -1427,9 +1419,7 @@ export function TrendsPage({ onOpenWork }: TrendsPageProps) {
                 </h3>
                 {boardData.topRisers.length === 0 ? (
                   <p className="text-[11px] text-ink-muted leading-relaxed">
-                    {boardData.compareDate
-                      ? '本榜暂无明显排名飙升作品'
-                      : '首日快照已归档，次日同步后自动追踪每日飙升黑马'}
+                    {boardData.compareDate ? '本榜暂无明显飙升作品' : '次日同步后显示飙升'}
                   </p>
                 ) : (
                   <div className="space-y-2">
@@ -1477,9 +1467,7 @@ export function TrendsPage({ onOpenWork }: TrendsPageProps) {
                 </h3>
                 {boardData.newEntries.length === 0 ? (
                   <p className="text-[11px] text-ink-muted leading-relaxed">
-                    {boardData.compareDate
-                      ? '较上一快照日暂无新进榜单作品'
-                      : '当前为首期实时基准快照，后续新冲榜黑马将在此高亮标记'}
+                    {boardData.compareDate ? '暂无新上榜作品' : '次日同步后显示新上榜'}
                   </p>
                 ) : (
                   <div className="space-y-2">
@@ -1640,9 +1628,7 @@ export function TrendsPage({ onOpenWork }: TrendsPageProps) {
 
               <div>
                 <div className="flex items-center justify-between gap-2 mb-1">
-                  <label className="block text-xs text-ink-secondary">
-                    标签（已按题材自动匹配，最多 2 个）
-                  </label>
+                  <label className="block text-xs text-ink-secondary">标签（最多 2 个）</label>
                   {borrowDraft.tags.length > 0 && (
                     <span className="text-[11px] font-medium text-brand truncate">
                       已选：{borrowDraft.tags.join(' / ')}
@@ -1741,10 +1727,10 @@ export function TrendsPage({ onOpenWork }: TrendsPageProps) {
               <div>
                 <h3 className="text-base font-semibold flex items-center gap-2">
                   <Bot className="w-4 h-4 text-brand" />
-                  <span>AI 扫榜选题 · 从榜单到新书</span>
+                  <span>AI 扫榜选题</span>
                 </h3>
                 <p className="text-xs text-ink-muted mt-0.5">
-                  分析范围：{boardData?.platformName} · {boardData?.boardName}（实时抽样前{' '}
+                  {boardData?.platformName} · {boardData?.boardName}（前{' '}
                   {Math.min(20, boardData?.totalBooks ?? 0)} 本）
                 </p>
               </div>
@@ -1765,16 +1751,13 @@ export function TrendsPage({ onOpenWork }: TrendsPageProps) {
                     type="button"
                     disabled={aiLoading}
                     onClick={() => setAiFocus(opt.value)}
-                    className={`text-left p-3 rounded-xl border transition cursor-pointer ${
+                    className={`text-center px-3 py-2.5 rounded-xl border transition cursor-pointer ${
                       aiFocus === opt.value
                         ? 'bg-brand-soft border-brand text-brand'
                         : 'bg-surface border-line text-ink-secondary hover:border-brand-border'
                     }`}
                   >
                     <div className="text-xs font-semibold text-ink">{opt.label}</div>
-                    <div className="text-[11px] text-ink-muted mt-1 leading-relaxed">
-                      {opt.desc}
-                    </div>
                   </button>
                 ))}
               </div>
@@ -1860,9 +1843,7 @@ export function TrendsPage({ onOpenWork }: TrendsPageProps) {
 
                   <div className="space-y-2.5">
                     <div className="flex items-center justify-between">
-                      <h4 className="text-xs font-semibold text-ink">
-                        原创差异化选题方向（点击可直接带入建书）
-                      </h4>
+                      <h4 className="text-xs font-semibold text-ink">原创选题方向</h4>
                       <span className="text-[11px] text-ink-muted">
                         由 {aiResult.modelDisplayName} 生成
                       </span>

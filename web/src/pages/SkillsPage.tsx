@@ -285,9 +285,6 @@ export function SkillsPage() {
             <Sparkles className="w-5 h-5 text-ai-accent" />
             <span>技能库</span>
           </h1>
-          <p className="text-xs text-ink-muted mt-0.5">
-            可在小豹对话中搭配选用写作要求与写作风格
-          </p>
         </div>
 
         <div className="flex gap-2">
@@ -412,7 +409,7 @@ export function SkillsPage() {
             </h2>
             {personalSkills.length === 0 ? (
               <div className="bg-surface rounded-xl border border-dashed border-line-strong py-10 text-center text-xs text-ink-muted">
-                还没有个人技能，点击右上角「新建个人技能」沉淀你的专属写作要求。
+                暂无个人技能
               </div>
             ) : filteredPersonalSkills.length === 0 ? (
               <div className="bg-surface rounded-xl border border-dashed border-line-strong py-8 text-center text-xs text-ink-muted">

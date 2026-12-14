@@ -105,9 +105,6 @@ export function CoverModal({
                     <ImageIcon className="w-6 h-6" />
                   </div>
                   <div className="text-sm font-medium text-ink">暂未生成作品封面</div>
-                  <p className="text-xs text-ink-muted leading-relaxed">
-                    将自动结合书名、标签、简介与本书总纲在后台绘制 3:4 竖版精装封面
-                  </p>
                 </div>
               )
             )}
@@ -115,10 +112,8 @@ export function CoverModal({
             {isBusy && (
               <div className="absolute inset-0 flex flex-col items-center justify-center gap-2.5 bg-paper/80 dark:bg-app/80 backdrop-blur-[2px] p-6 text-center">
                 <Loader2 className="w-8 h-8 text-brand animate-spin" />
-                <div className="text-xs font-medium text-ink">正在后台根据大纲与设定绘制封面…</div>
-                <div className="text-[11px] text-ink-muted leading-relaxed">
-                  可随时关闭窗口去写正文，生成完成后会自动展示
-                </div>
+                <div className="text-xs font-medium text-ink">正在后台绘制封面…</div>
+                <div className="text-[11px] text-ink-muted">关闭窗口不影响生成</div>
               </div>
             )}
           </div>

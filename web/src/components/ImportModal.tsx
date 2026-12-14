@@ -140,12 +140,7 @@ export function ImportModal({ onClose, onImported }: ImportModalProps) {
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between px-6 py-4 border-b border-line">
-          <div>
-            <h3 className="text-base font-semibold">导入已有作品</h3>
-            <p className="text-xs text-ink-muted mt-0.5">
-              支持 TXT、Word（.docx/.doc）、WPS（.wps）、PDF、RTF 与 Markdown，导入前可先核对分卷和章节
-            </p>
-          </div>
+          <h3 className="text-base font-semibold">导入已有作品</h3>
           <button
             type="button"
             disabled={importing}
@@ -160,10 +155,10 @@ export function ImportModal({ onClose, onImported }: ImportModalProps) {
           <label className="flex flex-col items-center justify-center border-2 border-dashed border-line-strong hover:border-brand rounded-xl py-6 px-4 bg-surface cursor-pointer transition">
             <FileUp className="w-7 h-7 text-brand mb-2" />
             <span className="text-sm font-medium text-ink">
-              {file ? file.name : '点击选择本地 TXT、Word、WPS、PDF、RTF 或 Markdown 文件'}
+              {file ? file.name : '点击选择本地文件'}
             </span>
             <span className="text-xs text-ink-muted mt-1 text-center">
-              单个文件不超过 30 MB；若需反复导出再导回修改，推荐优先使用 Word（.docx）格式
+              支持 TXT / Word / WPS / PDF / RTF / Markdown，上限 30 MB
             </span>
             <input
               type="file"
@@ -191,7 +186,7 @@ export function ImportModal({ onClose, onImported }: ImportModalProps) {
             {showCustomRule && (
               <div className="mt-2.5 pt-2.5 border-t border-line space-y-2">
                 <p className="text-[11px] text-ink-muted">
-                  默认自动识别“第X章 / 第X回 / 序章 / 番外”等常见标题；若你的章节标题格式特殊，可填写自定义匹配规则后点「重新识别」。
+                  默认自动识别常见章节标题，特殊格式可填自定义正则。
                 </p>
                 <div className="flex gap-2 items-center">
                   <input

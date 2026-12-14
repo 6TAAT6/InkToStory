@@ -46,9 +46,6 @@ export function SubmissionsPage() {
             <Send className="w-5 h-5 text-brand" />
             <span>交稿中心</span>
           </h1>
-          <p className="text-xs text-ink-muted mt-0.5">
-            自动留存每次交稿的整书版本，支持下载 TXT 或 Word
-          </p>
         </div>
         <button
           type="button"
@@ -73,7 +70,7 @@ export function SubmissionsPage() {
           <FileText className="w-8 h-8 text-brand/40 mx-auto" />
           <p className="text-sm text-ink-secondary font-medium">还没有交稿记录</p>
           <p className="text-xs text-ink-muted">
-            在「我的作品」卡片或写作台右上角点击「交稿」，即可存档整书并随时下载 TXT 或 Word
+            在作品卡片或写作台点击「交稿」即可生成存档
           </p>
         </div>
       ) : (

@@ -3075,7 +3075,7 @@ export function WorkspacePage({
     setDialog({
       mode: 'prompt',
       title: `交稿存档《${latestWork.title}》`,
-      description: `${runningHint}当前最新已保存全书共 ${latestWork.chapters.length} 章、${formatWordCount(latestWork.totalWords)}。系统将生成不可修改的整书 TXT 与 Word 存档。`,
+      description: `${runningHint}共 ${latestWork.chapters.length} 章 · ${formatWordCount(latestWork.totalWords)}，将生成整书 TXT / Word 存档。`,
       label: '本次交稿备注（可选）',
       defaultValue: '阶段定稿',
       placeholder: '例如：第一卷完结稿',
@@ -6843,9 +6843,7 @@ export function WorkspacePage({
                     <span>记录新灵感</span>
                   </button>
                   {work.inspirations.length === 0 ? (
-                    <div className="py-8 text-center text-ink-muted">
-                      还没有灵感笔记，点上方按钮随时记录脑洞。
-                    </div>
+                    <div className="py-8 text-center text-ink-muted">暂无灵感笔记</div>
                   ) : (
                     work.inspirations.map((ins) => (
                       <div
@@ -7096,13 +7094,8 @@ export function WorkspacePage({
                 <div>
                   <div className="flex items-center justify-between mb-2">
                     <label className="text-xs font-medium text-ink-muted">
-                      标签（最多可选 2 个，已选 {formTags.length}/2）
+                      标签（最多 2 个，已选 {formTags.length}/2）
                     </label>
-                    {formTags.length >= 2 && (
-                      <span className="text-[11px] text-amber-600 dark:text-amber-300">
-                        已选满 2 个，先点已选标签取消后再换选
-                      </span>
-                    )}
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5">
                     {NOVEL_TAGS.map((tag) => {
@@ -7268,9 +7261,7 @@ export function WorkspacePage({
                       />
                     </div>
                     <div>
-                      <label className="block text-[11px] text-ink-muted mb-1">
-                        别名/称谓（顿号或逗号分隔，供小豹识别人物）
-                      </label>
+                      <label className="block text-[11px] text-ink-muted mb-1">别名/称谓</label>
                       <input
                         type="text"
                         value={charAliasesInput}
@@ -7283,9 +7274,7 @@ export function WorkspacePage({
                       />
                     </div>
                     <div>
-                      <label className="block text-[11px] text-ink-muted mb-1">
-                        当前动态状态（位置/伤势/所持关键物件）
-                      </label>
+                      <label className="block text-[11px] text-ink-muted mb-1">当前状态</label>
                       <input
                         type="text"
                         value={charStateText}
@@ -7307,7 +7296,7 @@ export function WorkspacePage({
                     return (
                       <div className="rounded-lg border border-line bg-paper/70 px-2.5 py-2 space-y-1">
                         <div className="text-[10.5px] font-medium text-ink-muted">
-                          长篇记忆自动同步的近期剧情动态（只读保留，不随手写状态覆盖）
+                          近期剧情动态（自动同步）
                         </div>
                         <div className="text-[11px] text-ink-secondary whitespace-pre-wrap leading-relaxed max-h-24 overflow-y-auto">
                           {autoDynamicBody}
@@ -7421,10 +7410,8 @@ export function WorkspacePage({
                 <Lightbulb className="w-6 h-6" />
               </div>
               <div className="space-y-1">
-                <h3 className="text-sm font-semibold text-ink">还没有灵感笔记</h3>
-                <p className="text-xs text-ink-muted">
-                  随时记下桥段、金句或反转点子，写作时可在小豹中 @ 引用。
-                </p>
+                <h3 className="text-sm font-semibold text-ink">暂无灵感笔记</h3>
+                <p className="text-xs text-ink-muted">写作时可在小豹中 @ 引用</p>
               </div>
               <button
                 type="button"

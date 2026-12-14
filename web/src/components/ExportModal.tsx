@@ -278,10 +278,7 @@ export function ExportModal({
               <div className="w-8 h-8 rounded-xl bg-brand-soft text-brand flex items-center justify-center shrink-0">
                 <Download className="w-4 h-4" />
               </div>
-              <div className="min-w-0">
-                <h3 className="text-sm font-semibold text-ink truncate">导出下载 · 《{workTitle}》</h3>
-                <p className="text-xs text-ink-muted">支持单章、多章勾选或整本书直接导出 Word / TXT</p>
-              </div>
+              <h3 className="text-sm font-semibold text-ink truncate">导出下载 · 《{workTitle}》</h3>
             </div>
             <button
               type="button"
@@ -305,19 +302,16 @@ export function ExportModal({
                     {
                       key: 'single' as const,
                       label: '单章导出',
-                      desc: '只下 1 章干净正文',
                       icon: <FileText className="w-4 h-4" />,
                     },
                     {
                       key: 'selected' as const,
                       label: '自选多章',
-                      desc: '勾选任意章或整卷',
                       icon: <CheckSquare className="w-4 h-4" />,
                     },
                     {
                       key: 'all' as const,
-                      label: '整本书',
-                      desc: `共 ${flatChapters.length} 章`,
+                      label: `整本书（${flatChapters.length} 章）`,
                       icon: <BookOpen className="w-4 h-4" />,
                     },
                   ] as const
@@ -331,17 +325,16 @@ export function ExportModal({
                         setScope(item.key);
                         setError('');
                       }}
-                      className={`p-3 rounded-xl border text-left transition cursor-pointer ${
+                      className={`px-3 py-2.5 rounded-xl border text-left transition cursor-pointer ${
                         active
                           ? 'border-brand-border bg-brand-soft/80 text-brand'
                           : 'border-line bg-paper hover:border-brand-border/60 text-ink'
                       }`}
                     >
-                      <div className="flex items-center gap-1.5 font-medium text-xs">
+                      <div className="flex items-center justify-center gap-1.5 font-medium text-xs">
                         {item.icon}
-                        <span>{item.label}</span>
+                        <span className="truncate">{item.label}</span>
                       </div>
-                      <div className="text-[11px] text-ink-muted mt-1 truncate">{item.desc}</div>
                     </button>
                   );
                 })}
@@ -493,8 +486,8 @@ export function ExportModal({
               <div className="grid grid-cols-2 gap-2">
                 {(
                   [
-                    { key: 'docx' as const, label: 'Word 文档（.docx）', desc: '保留标题与首行缩进排版' },
-                    { key: 'txt' as const, label: '纯文本（.txt）', desc: '通用轻量，发平台或手机看方便' },
+                    { key: 'docx' as const, label: 'Word 文档（.docx）' },
+                    { key: 'txt' as const, label: '纯文本（.txt）' },
                   ] as const
                 ).map((item) => {
                   const active = format === item.key;
@@ -503,14 +496,13 @@ export function ExportModal({
                       key={item.key}
                       type="button"
                       onClick={() => setFormat(item.key)}
-                      className={`p-3 rounded-xl border text-left transition cursor-pointer ${
+                      className={`px-3 py-2.5 rounded-xl border text-center transition cursor-pointer ${
                         active
                           ? 'border-brand-border bg-brand-soft/80 text-brand'
                           : 'border-line bg-paper hover:border-brand-border/60 text-ink'
                       }`}
                     >
                       <div className="text-xs font-medium">{item.label}</div>
-                      <div className="text-[11px] text-ink-muted mt-0.5">{item.desc}</div>
                     </button>
                   );
                 })}
@@ -525,30 +517,26 @@ export function ExportModal({
                   <button
                     type="button"
                     onClick={() => setBundleMode('merged')}
-                    className={`p-2.5 rounded-xl border text-left transition cursor-pointer ${
+                    className={`px-3 py-2.5 rounded-xl border text-center transition cursor-pointer ${
                       bundleMode === 'merged'
                         ? 'border-brand-border bg-brand-soft/80 text-brand'
                         : 'border-line bg-paper hover:border-brand-border/60 text-ink'
                     }`}
                   >
                     <div className="text-xs font-medium">合并为 1 个文件</div>
-                    <div className="text-[11px] text-ink-muted mt-0.5">按顺序合进同一份 .{format}</div>
                   </button>
                   <button
                     type="button"
                     onClick={() => setBundleMode('per_chapter_zip')}
-                    className={`p-2.5 rounded-xl border text-left transition cursor-pointer ${
+                    className={`px-3 py-2.5 rounded-xl border text-center transition cursor-pointer ${
                       bundleMode === 'per_chapter_zip'
                         ? 'border-brand-border bg-brand-soft/80 text-brand'
                         : 'border-line bg-paper hover:border-brand-border/60 text-ink'
                     }`}
                   >
-                    <div className="flex items-center gap-1 text-xs font-medium">
+                    <div className="flex items-center justify-center gap-1 text-xs font-medium">
                       <FileArchive className="w-3.5 h-3.5" />
                       <span>每章独立文件（.zip）</span>
-                    </div>
-                    <div className="text-[11px] text-ink-muted mt-0.5">
-                      一章一份 .{format}，打包一次下载
                     </div>
                   </button>
                 </div>

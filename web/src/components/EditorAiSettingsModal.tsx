@@ -407,9 +407,6 @@ export function EditorAiSettingsForm({
               options={defaultModelOptions}
               title="正文工具默认模型"
             />
-            <p className="mt-1.5 text-[11px] text-ink-muted">
-              独立于右侧小豹对话模型；未单独指定时优先匹配 {DEFAULT_EDITOR_AI_PREFERRED_MODEL}。
-            </p>
           </div>
 
           <div>
@@ -465,9 +462,6 @@ export function EditorAiSettingsForm({
                 {temperature.toFixed(2)}
               </span>
             </div>
-            <p className="mt-1.5 text-[11px] text-ink-muted">
-              润色与审稿建议偏低（0.4–0.7），续写与推进剧情可适当调高。
-            </p>
           </div>
         </div>
       </div>
@@ -508,10 +502,7 @@ export function EditorAiSettingsForm({
 
         <div className="p-4 space-y-3.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <div className="text-sm font-semibold text-ink">{currentMeta.label}</div>
-              <p className="text-xs text-ink-muted mt-0.5">{currentMeta.description}</p>
-            </div>
+            <div className="text-sm font-semibold text-ink">{currentMeta.label}</div>
             <div className="w-full sm:w-64">
               <CustomSelect
                 value={currentForm.modelSelect}
@@ -637,12 +628,7 @@ export function EditorAiSettingsModal({
             <div className="w-7 h-7 rounded-lg bg-brand-soft text-brand flex items-center justify-center shrink-0">
               <Settings2 className="w-4 h-4" />
             </div>
-            <div className="min-w-0">
-              <h3 className="text-sm font-semibold text-ink truncate">正文工具设置（独立模型与提示词）</h3>
-              <p className="text-[11px] text-ink-muted truncate">
-                用于续写正文、推进剧情、纠错润色、防吃书审稿与润色选段，独立于右侧小豹对话
-              </p>
-            </div>
+            <h3 className="text-sm font-semibold text-ink truncate">正文工具设置</h3>
           </div>
           <button
             type="button"

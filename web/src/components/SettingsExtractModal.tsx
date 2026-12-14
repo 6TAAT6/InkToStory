@@ -314,14 +314,7 @@ export function SettingsExtractModal({
             <span className="w-7 h-7 rounded-lg bg-brand-soft text-brand flex items-center justify-center shrink-0">
               <Sparkles className="w-4 h-4" />
             </span>
-            <div className="min-w-0">
-              <h3 className="text-sm font-semibold text-ink truncate">{getModalTitle(request)}</h3>
-              <p className="text-[11px] text-ink-muted truncate">
-                {request.source === 'chat_reply'
-                  ? '已结合本书大纲整理候选设定，勾选确认后才会写入左侧书库'
-                  : '仅提取大纲中已出现的核心设定，勾选确认后才会写入左侧书库'}
-              </p>
-            </div>
+            <h3 className="text-sm font-semibold text-ink truncate">{getModalTitle(request)}</h3>
           </div>
           <div className="flex items-center gap-1 shrink-0">
             {onMinimize && !applying && (
@@ -354,9 +347,7 @@ export function SettingsExtractModal({
             <div className="py-16 flex flex-col items-center justify-center text-center gap-3">
               <Loader2 className="w-7 h-7 text-brand animate-spin" />
               <div className="text-sm font-medium text-ink">{getLoadingLabel(request)}</div>
-              <div className="text-xs text-ink-muted">
-                大纲较长或使用深度思考模型可能需要数十秒，可先缩小到后台继续写作
-              </div>
+              <div className="text-xs text-ink-muted">可先缩小到后台继续写作</div>
               {onMinimize && (
                 <button
                   type="button"

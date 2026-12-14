@@ -343,7 +343,7 @@ export function WorksPage({ onOpenWork, onGoSubmissions }: WorksPageProps) {
     setDialog({
       mode: 'prompt',
       title: `交稿存档《${work.title}》`,
-      description: `${runningHint}当前共 ${work.chapterCount} 章、${formatWordCount(work.totalWords)}。系统将按已保存的最新正文生成整书 TXT 与 Word 存档，后续继续改稿不会影响本次已交稿件。`,
+      description: `${runningHint}共 ${work.chapterCount} 章 · ${formatWordCount(work.totalWords)}，将生成整书 TXT / Word 存档。`,
       label: '交稿备注（可选）',
       placeholder: '例如：前十章初稿 / 第一卷定稿',
       defaultValue: '阶段定稿',
@@ -731,33 +731,19 @@ export function WorksPage({ onOpenWork, onGoSubmissions }: WorksPageProps) {
               </button>
             </div>
 
-            <p className="text-xs text-ink-muted leading-relaxed">
-              不同篇幅会进入不同的创作路径，创建后将在作品内页设置名称、视角、目标读者、标签与简介。
-            </p>
-
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               {([
                 {
                   type: 'long' as const,
                   title: '长篇创作',
-                  desc: '直接创建空白作品，进入支持卷章与设定管理的长篇工作台。',
+                  desc: '多卷章节连载',
                   icon: <BookOpen className="w-5 h-5" />,
-                  bullets: [
-                    '卷章目录管理',
-                    '大纲、角色与世界观同步查看',
-                    '按章节保存，支持持续连载',
-                  ],
                 },
                 {
                   type: 'short' as const,
                   title: '短篇创作',
-                  desc: '沿用当前创作体系，快速从灵感、大纲进入正文创作。',
+                  desc: '单篇快速成稿',
                   icon: <FileText className="w-5 h-5" />,
-                  bullets: [
-                    '创建信息集中在一页完成',
-                    '延续当前 AI 辅助创作流程',
-                    '适合一次性成稿与快速打磨',
-                  ],
                 },
               ]).map((card) => {
                 const selected = newWorkType === card.type;
@@ -766,38 +752,23 @@ export function WorksPage({ onOpenWork, onGoSubmissions }: WorksPageProps) {
                     key={card.type}
                     type="button"
                     onClick={() => setNewWorkType(card.type)}
-                    className={`rounded-2xl border p-5 text-left flex flex-col justify-between gap-4 transition cursor-pointer ${
+                    className={`rounded-2xl border p-5 text-center space-y-2.5 transition cursor-pointer ${
                       selected
                         ? 'border-brand bg-brand-soft/35 ring-2 ring-brand/15'
                         : 'border-line bg-surface/40 hover:border-brand-border hover:bg-surface'
                     }`}
                   >
-                    <div className="text-center space-y-2.5">
-                      <div
-                        className={`w-11 h-11 mx-auto rounded-full flex items-center justify-center transition ${
-                          selected
-                            ? 'bg-brand-soft text-brand'
-                            : 'bg-subtle text-ink-secondary'
-                        }`}
-                      >
-                        {card.icon}
-                      </div>
-                      <div className="text-[15px] font-semibold text-ink">{card.title}</div>
-                      <p className="text-[11.5px] text-ink-muted leading-relaxed">{card.desc}</p>
-                    </div>
-
                     <div
-                      className={`rounded-xl p-3 space-y-1.5 text-[11.5px] ${
-                        selected ? 'bg-brand-soft/65 text-ink-secondary' : 'bg-subtle/75 text-ink-muted'
+                      className={`w-11 h-11 mx-auto rounded-full flex items-center justify-center transition ${
+                        selected
+                          ? 'bg-brand-soft text-brand'
+                          : 'bg-subtle text-ink-secondary'
                       }`}
                     >
-                      {card.bullets.map((b) => (
-                        <div key={b} className="flex items-center gap-1.5">
-                          <Check className="w-3.5 h-3.5 text-brand shrink-0" />
-                          <span>{b}</span>
-                        </div>
-                      ))}
+                      {card.icon}
                     </div>
+                    <div className="text-[15px] font-semibold text-ink">{card.title}</div>
+                    <p className="text-xs text-ink-muted">{card.desc}</p>
                   </button>
                 );
               })}
