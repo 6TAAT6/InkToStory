@@ -571,5 +571,39 @@ describe('员工自愿更新：版本接口、旧静态资源回退、优雅排�
     fs.writeFileSync(depFile, 'export const v = "mutated-in-place";');
     const snapDep = path.join(snapDir, 'node_modules/.pnpm/demo@1.0.0/node_modules/demo/index.js');
     expect(fs.readFileSync(snapDep, 'utf8')).toBe('export const v = "v1";');
+
+    // 防回归守卫：手工篡改 web/dist/version.json 导致与前端入口脚本内嵌 buildId 不一致时必须拒绝发版
+    fs.mkdirSync(path.join(fakeRepo, 'web/dist/assets'), { recursive: true });
+    fs.writeFileSync(
+      path.join(fakeRepo, 'web/dist/index.html'),
+      '<script type="module" src="/assets/index-abc12345.js"></script>',
+    );
+    fs.writeFileSync(
+      path.join(fakeRepo, 'web/dist/assets/index-abc12345.js'),
+      'const BUILD="1.0.5-old-bundle";',
+    );
+    fs.writeFileSync(
+      path.join(fakeRepo, 'web/dist/version.json'),
+      JSON.stringify({ version: '1.0.5', buildId: '1.0.5-hand-edited' }),
+    );
+    expect(() =>
+      createReleaseSnapshot({
+        rootDir: fakeRepo,
+        releasesRoot: relRoot,
+        buildId: '1.0.5-hand-edited',
+      }),
+    ).toThrow(/内嵌构建号不一致/);
+
+    // 对齐后允许正常打快照
+    fs.writeFileSync(
+      path.join(fakeRepo, 'web/dist/version.json'),
+      JSON.stringify({ version: '1.0.5', buildId: '1.0.5-old-bundle' }),
+    );
+    const alignedSnap = createReleaseSnapshot({
+      rootDir: fakeRepo,
+      releasesRoot: relRoot,
+      buildId: '1.0.5-old-bundle',
+    });
+    expect(fs.existsSync(path.join(alignedSnap, 'web/dist/version.json'))).toBe(true);
   });
 });

@@ -46,11 +46,44 @@ function cloneTreeIsolated(srcDir, dstDir, options = {}) {
   }
 }
 
+export function assertWebManifestMatchesBundle(webDistDir) {
+  const manifestPath = path.join(webDistDir, 'version.json');
+  const indexHtmlPath = path.join(webDistDir, 'index.html');
+  if (!fs.existsSync(manifestPath) || !fs.existsSync(indexHtmlPath)) {
+    return;
+  }
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+  const manifestBuildId = typeof manifest?.buildId === 'string' ? manifest.buildId.trim() : '';
+  if (!manifestBuildId || manifestBuildId === 'dev') {
+    return;
+  }
+  const indexHtml = fs.readFileSync(indexHtmlPath, 'utf8');
+  const scriptMatches = Array.from(
+    indexHtml.matchAll(/<script\b[^>]*\bsrc="\/?(assets\/[^"]+\.js)"[^>]*>/gi),
+  );
+  if (scriptMatches.length === 0) {
+    return;
+  }
+  const matchedInBundle = scriptMatches.some((m) => {
+    const relPath = m[1];
+    const absPath = path.join(webDistDir, relPath);
+    if (!fs.existsSync(absPath)) return false;
+    return fs.readFileSync(absPath, 'utf8').includes(manifestBuildId);
+  });
+  if (!matchedInBundle) {
+    const scripts = scriptMatches.map((m) => m[1]).join(', ');
+    throw new Error(
+      `web/dist/version.json 中的 buildId（${manifestBuildId}）与前端构建产物（${scripts}）内嵌构建号不一致；严禁直接手工修改 version.json，请先重新执行 pnpm build 后再发布，否则浏览器会出现「立即更新」无限弹窗`,
+    );
+  }
+}
+
 export function createReleaseSnapshot(options) {
   const rootDir = path.resolve(options.rootDir);
   const releasesRoot = path.resolve(options.releasesRoot);
   const buildId = options.buildId;
   validateBuildId(buildId);
+  assertWebManifestMatchesBundle(path.join(rootDir, 'web/dist'));
 
   fs.mkdirSync(releasesRoot, { recursive: true });
   const releaseDir = path.join(releasesRoot, buildId);
