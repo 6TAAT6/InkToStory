@@ -76,7 +76,8 @@ import {
   generateCoverForWork,
   getWorkCoverFeedback,
   isWorkCoverGenerating,
-  readCoverImageFile,
+  parseCoverVariant,
+  readCoverImageVariant,
   readImageGenRuntimePlan,
   startCoverGenerationBackground,
 } from '../lib/cover-gen.js';
@@ -1210,24 +1211,34 @@ export function createWorksRoutes(
       return c.json({ error: '该作品尚未生成封面' }, 404);
     }
 
-    const file = readCoverImageFile(config.coversDir, work.coverImageFile);
+    const isDownload = c.req.query('download') === '1';
+    const variant = isDownload ? 'original' : parseCoverVariant(c.req.query('size'));
+    const file = await readCoverImageVariant(config.coversDir, work.coverImageFile, variant);
     if (!file) {
       return c.json({ error: '封面文件不存在' }, 404);
     }
 
-    const isDownload = c.req.query('download') === '1';
+    const lastModified = new Date(Math.floor(file.mtimeMs / 1000) * 1000).toUTCString();
     const ifNoneMatch = c.req.header('if-none-match');
-    if (
-      !isDownload &&
+    const ifModifiedSince = c.req.header('if-modified-since');
+    const etagMatched = Boolean(
       ifNoneMatch &&
-      ifNoneMatch
-        .split(',')
-        .some((tag) => tag.trim().replace(/^W\//, '') === file.etag)
-    ) {
+        ifNoneMatch
+          .split(',')
+          .some((tag) => tag.trim().replace(/^W\//, '') === file.etag),
+    );
+    const modifiedSinceMatched =
+      !ifNoneMatch &&
+      Boolean(ifModifiedSince) &&
+      Number.isFinite(Date.parse(ifModifiedSince!)) &&
+      Math.floor(file.mtimeMs / 1000) * 1000 <= Date.parse(ifModifiedSince!);
+
+    if (!isDownload && (etagMatched || modifiedSinceMatched)) {
       return new Response(null, {
         status: 304,
         headers: {
           ETag: file.etag,
+          'Last-Modified': lastModified,
           'Cache-Control': 'private, max-age=31536000, immutable',
         },
       });
@@ -1235,7 +1246,9 @@ export function createWorksRoutes(
 
     const headers: Record<string, string> = {
       'Content-Type': file.mime,
+      'Content-Length': String(file.bytes.length),
       ETag: file.etag,
+      'Last-Modified': lastModified,
       'Cache-Control': 'private, max-age=31536000, immutable',
       'X-Content-Type-Options': 'nosniff',
     };

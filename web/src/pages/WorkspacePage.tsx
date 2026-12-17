@@ -65,7 +65,7 @@ import {
   type WorkStatus,
   type WorkType,
 } from '@luobi/shared';
-import { ApiError, apiFetch, getWorkCoverStatus, isAbortError, streamEditorAiRun } from '../lib/api';
+import { ApiError, apiFetch, getWorkCoverStatus, isAbortError, streamEditorAiRun, withCoverVariant } from '../lib/api';
 import { extractSuggestedChapterFromAi } from '../lib/tiptap-utils';
 import { useAuth } from '../stores/auth';
 import { useTheme } from '../stores/theme';
@@ -6938,8 +6938,9 @@ export function WorkspacePage({
                       {work.coverUrl ? (
                         <>
                           <img
-                            src={work.coverUrl}
+                            src={withCoverVariant(work.coverUrl, 'thumb')}
                             alt={work.title}
+                            decoding="async"
                             className="absolute inset-0 w-full h-full object-cover"
                           />
                           {!work.coverGenerating && (

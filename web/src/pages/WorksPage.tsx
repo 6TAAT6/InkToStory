@@ -20,7 +20,7 @@ import {
   type WorkSummaryDTO,
   type WorkType,
 } from '@luobi/shared';
-import { apiFetch, isAbortError } from '../lib/api';
+import { apiFetch, isAbortError, withCoverVariant } from '../lib/api';
 import { ModalPortal } from '../components/ModalPortal';
 import { lazyWithRetry } from '../stores/version';
 import { ErrorBoundary } from '../components/ErrorBoundary';
@@ -557,8 +557,11 @@ export function WorksPage({ onOpenWork, onGoSubmissions }: WorksPageProps) {
                 {work.coverUrl ? (
                   <>
                     <img
-                      src={work.coverUrl}
+                      src={withCoverVariant(work.coverUrl, 'thumb')}
                       alt={work.title}
+                      loading={idx < 8 ? 'eager' : 'lazy'}
+                      fetchPriority={idx < 4 ? 'high' : 'auto'}
+                      decoding="async"
                       className="w-full h-full object-cover transition-transform duration-300 ease-out group-hover/cover:scale-[1.04]"
                     />
                     {!work.coverGenerating && (

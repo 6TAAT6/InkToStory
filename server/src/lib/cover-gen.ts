@@ -5,6 +5,7 @@ import http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
 import path from 'node:path';
+import sharp from 'sharp';
 import { asc, eq } from 'drizzle-orm';
 import type { ImageGenConfigDTO, ImageGenProtocol, ImageGenSlotDTO } from '@luobi/shared';
 import type { AppConfig } from '../config.js';
@@ -645,16 +646,52 @@ export function detectImageFormat(
   return null;
 }
 
+export type CoverVariant = 'original' | 'preview' | 'thumb';
+
+const COVER_VARIANT_SPECS: Record<
+  Exclude<CoverVariant, 'original'>,
+  { width: number; height: number; quality: number }
+> = {
+  // 书架与作品信息缩略图（92~108px 卡片，3× Retina 仍锐利，单张仅约 15~25 KB）
+  thumb: { width: 300, height: 400, quality: 82 },
+  // 封面弹窗大图预览（340px 弹窗，Retina 仍清晰，单张约 70~120 KB）
+  preview: { width: 768, height: 1024, quality: 84 },
+};
+
+export function parseCoverVariant(raw: string | undefined | null): CoverVariant {
+  if (raw === 'thumb') return 'thumb';
+  if (raw === 'preview') return 'preview';
+  return 'original';
+}
+
+function derivedCoverFileName(
+  originalFileName: string,
+  variant: Exclude<CoverVariant, 'original'>,
+): string {
+  const stem = originalFileName.replace(/\.(png|jpe?g|webp)$/i, '');
+  return `${stem}.${variant}.webp`;
+}
+
+// 进程内单飞锁：同一张原图并发请求同尺寸缩略图时只转码一次
+const inFlightVariantBuilds = new Map<string, Promise<CachedCoverImage | null>>();
+
 export function deleteCoverImageFile(coversDir: string, fileName: string): void {
   if (!fileName || path.basename(fileName) !== fileName) return;
   const root = path.resolve(coversDir);
-  const fullPath = path.resolve(root, fileName);
-  if (!fullPath.startsWith(root + path.sep)) return;
-  evictCoverImageCacheEntry(fullPath);
-  try {
-    if (fs.existsSync(fullPath)) fs.unlinkSync(fullPath);
-  } catch {
-    // 忽略清理失败
+  const targets = [
+    fileName,
+    derivedCoverFileName(fileName, 'thumb'),
+    derivedCoverFileName(fileName, 'preview'),
+  ];
+  for (const name of targets) {
+    const fullPath = path.resolve(root, name);
+    if (!fullPath.startsWith(root + path.sep)) continue;
+    evictCoverImageCacheEntry(fullPath);
+    try {
+      if (fs.existsSync(fullPath)) fs.unlinkSync(fullPath);
+    } catch {
+      // 忽略清理失败
+    }
   }
 }
 
@@ -696,6 +733,95 @@ export function readCoverImageFile(
   };
   putCoverImageCacheEntry(fullPath, entry);
   return entry;
+}
+
+/**
+ * 读取指定尺寸档位的封面图（thumb / preview / original）：
+ * - original 直接返回无损原图（用于「下载封面」）；
+ * - thumb / preview 优先命中内存缓存，其次命中磁盘 WebP 派生图，缺失时按原图单飞转码并原子落盘；
+ * - 遇到无法解码的极小测试桩或异常文件时自动平滑回退原图，绝不报错 500。
+ */
+export async function readCoverImageVariant(
+  coversDir: string,
+  fileName: string,
+  variant: CoverVariant = 'original',
+): Promise<CachedCoverImage | null> {
+  if (!fileName || path.basename(fileName) !== fileName) return null;
+  if (variant === 'original') {
+    return readCoverImageFile(coversDir, fileName);
+  }
+
+  const root = path.resolve(coversDir);
+  const derivedName = derivedCoverFileName(fileName, variant);
+  const derivedPath = path.resolve(root, derivedName);
+  if (!derivedPath.startsWith(root + path.sep)) return null;
+
+  const fromDiskOrMem = readCoverImageFile(coversDir, derivedName);
+  if (fromDiskOrMem) {
+    return fromDiskOrMem;
+  }
+
+  const existingJob = inFlightVariantBuilds.get(derivedPath);
+  if (existingJob) {
+    return existingJob;
+  }
+
+  const buildPromise = (async (): Promise<CachedCoverImage | null> => {
+    const orig = readCoverImageFile(coversDir, fileName);
+    if (!orig) return null;
+    const spec = COVER_VARIANT_SPECS[variant];
+    try {
+      const webpBytes = await sharp(orig.bytes)
+        .rotate()
+        .resize({
+          width: spec.width,
+          height: spec.height,
+          fit: 'inside',
+          withoutEnlargement: true,
+        })
+        .webp({ quality: spec.quality, effort: 4 })
+        .toBuffer();
+
+      // 若原图本身已是更小的 WebP，则直接复用原图避免反向膨胀
+      if (orig.ext === 'webp' && webpBytes.length >= orig.bytes.length) {
+        return orig;
+      }
+
+      const tmpPath = path.join(root, `.tmp-${process.pid}-${Date.now()}-${derivedName}`);
+      try {
+        fs.writeFileSync(tmpPath, webpBytes, { mode: 0o600 });
+        fs.renameSync(tmpPath, derivedPath);
+      } catch {
+        try {
+          if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+        } catch {
+          // 忽略临时文件清理异常
+        }
+      }
+
+      const etag = `"${crypto.createHash('sha256').update(webpBytes).digest('hex').slice(0, 32)}"`;
+      const entry: CachedCoverImage = {
+        bytes: webpBytes,
+        mime: 'image/webp',
+        ext: 'webp',
+        etag,
+        mtimeMs: Date.now(),
+      };
+      putCoverImageCacheEntry(derivedPath, entry);
+      return entry;
+    } catch {
+      return orig;
+    }
+  })();
+
+  inFlightVariantBuilds.set(derivedPath, buildPromise);
+  try {
+    return await buildPromise;
+  } finally {
+    if (inFlightVariantBuilds.get(derivedPath) === buildPromise) {
+      inFlightVariantBuilds.delete(derivedPath);
+    }
+  }
 }
 
 function saveCoverImageAtomic(
@@ -1302,6 +1428,11 @@ export async function generateCoverForWork(params: {
     }
 
     const fileName = saveCoverImageAtomic(config.coversDir, workId, generated.bytes, generated.ext);
+    // 生成完成即顺手预热缩略图与预览 WebP，确保首次打开书架与预览窗直接毫秒命中
+    await Promise.all([
+      readCoverImageVariant(config.coversDir, fileName, 'thumb'),
+      readCoverImageVariant(config.coversDir, fileName, 'preview'),
+    ]).catch(() => {});
     const now = new Date().toISOString();
 
     const latest = db.select().from(works).where(eq(works.id, workId)).get();

@@ -38,6 +38,12 @@ export function isAbortError(err: unknown): boolean {
   );
 }
 
+/** 为作品封面接口附加场景尺寸档位（书架用 thumb 约 20KB WebP，弹窗预览用 preview 约 90KB WebP；下载仍取无损原图） */
+export function withCoverVariant(coverUrl: string, variant: 'thumb' | 'preview'): string {
+  const sep = coverUrl.includes('?') ? '&' : '?';
+  return `${coverUrl}${sep}size=${variant}`;
+}
+
 /**
  * 轻量查询作品封面生成状态：
  * 优先请求冻结契约路径 GET /api/works/:workId/cover/status（避免回传整书大纲与全章目录）；

@@ -1351,25 +1351,50 @@ describe('落笔成章端到端接口与安全守卫测试', () => {
       ).json()) as { work: { coverUrl: string | null } };
       expect(detailAfterAuto.work.coverUrl).toContain(`/api/works/${longRes.workId}/cover`);
 
-      // 6. 读取与下载封面文件
+      // 6. 读取原图、缩略图/预览 WebP、304 条件复用与原图下载
       const coverGet = await instance!.app.request(detailAfterAuto.work.coverUrl!, {
         headers: { Cookie: adminCookie },
       });
       expect(coverGet.status).toBe(200);
       expect(coverGet.headers.get('content-type')).toBe('image/png');
+      expect(Number(coverGet.headers.get('content-length'))).toBeGreaterThan(0);
+      expect(coverGet.headers.get('last-modified')).toBeTruthy();
+
+      const thumbGet = await instance!.app.request(`${detailAfterAuto.work.coverUrl!}&size=thumb`, {
+        headers: { Cookie: adminCookie },
+      });
+      expect(thumbGet.status).toBe(200);
+      expect(thumbGet.headers.get('content-type')).toBe('image/webp');
+      const thumbEtag = thumbGet.headers.get('etag');
+      expect(thumbEtag).toBeTruthy();
+
+      const thumb304 = await instance!.app.request(`${detailAfterAuto.work.coverUrl!}&size=thumb`, {
+        headers: { Cookie: adminCookie, 'If-None-Match': thumbEtag! },
+      });
+      expect(thumb304.status).toBe(304);
+
+      const previewGet = await instance!.app.request(`${detailAfterAuto.work.coverUrl!}&size=preview`, {
+        headers: { Cookie: adminCookie },
+      });
+      expect(previewGet.status).toBe(200);
+      expect(previewGet.headers.get('content-type')).toBe('image/webp');
 
       const coverDl = await instance!.app.request(`${detailAfterAuto.work.coverUrl!}&download=1`, {
         headers: { Cookie: adminCookie },
       });
       expect(coverDl.status).toBe(200);
+      expect(coverDl.headers.get('content-type')).toBe('image/png');
       expect(coverDl.headers.get('content-disposition')).toContain('attachment');
 
-      // 7. 删除作品时同步清理磁盘封面文件
+      // 7. 删除作品时同步清理磁盘原图及所有 WebP 派生缩略图文件
       const coverFileBefore = instance!.dbCtx.sqlite
         .prepare('SELECT cover_image_file FROM works WHERE id = ?')
         .pluck()
         .get(longRes.workId) as string;
+      const coverStem = coverFileBefore.replace(/\.(png|jpe?g|webp)$/i, '');
       expect(fs.existsSync(path.join(instance!.config.coversDir, coverFileBefore))).toBe(true);
+      expect(fs.existsSync(path.join(instance!.config.coversDir, `${coverStem}.thumb.webp`))).toBe(true);
+      expect(fs.existsSync(path.join(instance!.config.coversDir, `${coverStem}.preview.webp`))).toBe(true);
 
       const delResp = await instance!.app.request(`/api/works/${longRes.workId}`, {
         method: 'DELETE',
@@ -1377,6 +1402,8 @@ describe('落笔成章端到端接口与安全守卫测试', () => {
       });
       expect(delResp.status).toBe(200);
       expect(fs.existsSync(path.join(instance!.config.coversDir, coverFileBefore))).toBe(false);
+      expect(fs.existsSync(path.join(instance!.config.coversDir, `${coverStem}.thumb.webp`))).toBe(false);
+      expect(fs.existsSync(path.join(instance!.config.coversDir, `${coverStem}.preview.webp`))).toBe(false);
     } finally {
       await new Promise<void>((resolve) => mockUpstream.close(() => resolve()));
     }

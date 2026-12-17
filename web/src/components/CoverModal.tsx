@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Download, Image as ImageIcon, Loader2, RefreshCw, Sparkles, X } from 'lucide-react';
-import { apiFetch } from '../lib/api';
+import { apiFetch, withCoverVariant } from '../lib/api';
 import { ModalPortal } from './ModalPortal';
 
 interface CoverModalProps {
@@ -92,8 +92,9 @@ export function CoverModal({
           <div className="w-full max-w-[340px] aspect-[3/4] rounded-xl overflow-hidden border border-line bg-surface shadow-card relative flex items-center justify-center">
             {coverUrl && isSafeCoverApiPath(coverUrl) ? (
               <img
-                src={coverUrl}
+                src={withCoverVariant(coverUrl, 'preview')}
                 alt={`《${workTitle}》作品封面`}
+                decoding="async"
                 className={`w-full h-full object-cover transition duration-300 ${
                   isBusy ? 'opacity-35 scale-[1.01]' : ''
                 }`}
