@@ -1,5 +1,7 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import sharp from 'sharp';
 import type { AttachmentRef } from '@luobi/shared';
 
 export const MAX_IMAGE_ATTACHMENT_BYTES = 10 * 1024 * 1024;
@@ -417,6 +419,74 @@ export function saveImageAttachmentFile(
   }
 }
 
+export type ImageAttachmentVariant = 'original' | 'thumb' | 'preview';
+
+const IMAGE_ATTACHMENT_VARIANT_SPECS: Record<
+  Exclude<ImageAttachmentVariant, 'original'>,
+  { width: number; height: number; quality: number }
+> = {
+  thumb: { width: 320, height: 320, quality: 78 },
+  preview: { width: 1440, height: 1440, quality: 84 },
+};
+
+interface CachedAttachmentImage {
+  bytes: Buffer;
+  mime: string;
+}
+
+const ATTACHMENT_VARIANT_CACHE_MAX_BYTES = 16 * 1024 * 1024;
+const attachmentVariantCache = new Map<string, CachedAttachmentImage>();
+let attachmentVariantCacheBytes = 0;
+const inFlightAttachmentVariantBuilds = new Map<string, Promise<CachedAttachmentImage | null>>();
+/** 每个原图绝对路径对应的单调删除代次，防止删除后在途转码回写磁盘与内存缓存 */
+const attachmentFileGeneration = new Map<string, number>();
+
+function getAttachmentGeneration(origFullPath: string): number {
+  return attachmentFileGeneration.get(origFullPath) ?? 0;
+}
+
+function bumpAttachmentGeneration(origFullPath: string): void {
+  const next = getAttachmentGeneration(origFullPath) + 1;
+  attachmentFileGeneration.set(origFullPath, next);
+  if (attachmentFileGeneration.size > 4096) {
+    const oldest = attachmentFileGeneration.keys().next().value;
+    if (oldest) attachmentFileGeneration.delete(oldest);
+  }
+}
+
+function evictAttachmentVariantCacheKey(key: string): void {
+  const prev = attachmentVariantCache.get(key);
+  if (prev) {
+    attachmentVariantCacheBytes -= prev.bytes.length;
+    attachmentVariantCache.delete(key);
+  }
+}
+
+function putAttachmentVariantCache(key: string, entry: CachedAttachmentImage): void {
+  evictAttachmentVariantCacheKey(key);
+  if (entry.bytes.length > ATTACHMENT_VARIANT_CACHE_MAX_BYTES / 2) return;
+  attachmentVariantCache.set(key, entry);
+  attachmentVariantCacheBytes += entry.bytes.length;
+  while (attachmentVariantCacheBytes > ATTACHMENT_VARIANT_CACHE_MAX_BYTES && attachmentVariantCache.size > 0) {
+    const oldestKey = attachmentVariantCache.keys().next().value;
+    if (!oldestKey) break;
+    const oldest = attachmentVariantCache.get(oldestKey);
+    attachmentVariantCache.delete(oldestKey);
+    if (oldest) attachmentVariantCacheBytes -= oldest.bytes.length;
+  }
+}
+
+function derivedAttachmentFileName(filePath: string, variant: Exclude<ImageAttachmentVariant, 'original'>): string {
+  const dotIdx = filePath.lastIndexOf('.');
+  const stem = dotIdx > 0 ? filePath.slice(0, dotIdx) : filePath;
+  return `${stem}__${variant}.webp`;
+}
+
+export function parseImageAttachmentVariant(raw: string | undefined): ImageAttachmentVariant {
+  if (raw === 'thumb' || raw === 'preview') return raw;
+  return 'original';
+}
+
 export function readImageAttachmentFile(attachmentsDir: string, filePath: string): Buffer | null {
   const fullPath = resolveSafeAttachmentPath(attachmentsDir, filePath);
   if (!fullPath || !fs.existsSync(fullPath)) return null;
@@ -427,15 +497,167 @@ export function readImageAttachmentFile(attachmentsDir: string, filePath: string
   }
 }
 
-export function deleteImageAttachmentFile(attachmentsDir: string, filePath: string): void {
-  const fullPath = resolveSafeAttachmentPath(attachmentsDir, filePath);
-  if (!fullPath) return;
+/**
+ * 读取指定尺寸档位的聊天截图附件（original / thumb / preview）：
+ * - original 返回无损原图（默认行为，完全兼容现有调用）；
+ * - preview 遇到多帧动态 GIF 时直接复用原图以保留动画；
+ * - thumb / preview 优先命中内存 LRU 或磁盘 WebP 派生图，缺失时单飞转码落盘，并在每个落盘/入缓存节点核验删除代次与原图存续，防止删图后在途任务回写残留。
+ */
+export async function readImageAttachmentVariant(
+  attachmentsDir: string,
+  filePath: string,
+  originalMime: string,
+  variant: ImageAttachmentVariant = 'original',
+): Promise<CachedAttachmentImage | null> {
+  const origFullPath = resolveSafeAttachmentPath(attachmentsDir, filePath);
+  if (!origFullPath || !fs.existsSync(origFullPath)) return null;
+
+  if (variant === 'original') {
+    const bytes = readImageAttachmentFile(attachmentsDir, filePath);
+    return bytes ? { bytes, mime: originalMime || 'image/png' } : null;
+  }
+
+  const derivedName = derivedAttachmentFileName(filePath, variant);
+  const derivedPath = resolveSafeAttachmentPath(attachmentsDir, derivedName);
+  if (!derivedPath) return null;
+
+  const cached = attachmentVariantCache.get(derivedPath);
+  if (cached) {
+    attachmentVariantCache.delete(derivedPath);
+    attachmentVariantCache.set(derivedPath, cached);
+    return cached;
+  }
+
+  if (fs.existsSync(derivedPath)) {
+    try {
+      const diskBytes = fs.readFileSync(derivedPath);
+      const entry: CachedAttachmentImage = { bytes: diskBytes, mime: 'image/webp' };
+      putAttachmentVariantCache(derivedPath, entry);
+      return entry;
+    } catch {
+      // 回退重建
+    }
+  }
+
+  const inFlight = inFlightAttachmentVariantBuilds.get(derivedPath);
+  if (inFlight) return inFlight;
+
+  const startGen = getAttachmentGeneration(origFullPath);
+  const isStillValid = () =>
+    getAttachmentGeneration(origFullPath) === startGen && fs.existsSync(origFullPath);
+
+  const buildPromise = (async (): Promise<CachedAttachmentImage | null> => {
+    const origBytes = readImageAttachmentFile(attachmentsDir, filePath);
+    if (!origBytes || !isStillValid()) return null;
+
+    // 预览档位遇到多帧动态图（如 GIF）直接复用原图，保留动画后续帧
+    if (variant === 'preview' && originalMime === 'image/gif') {
+      try {
+        const meta = await sharp(origBytes, { animated: true }).metadata();
+        if ((meta.pages ?? 1) > 1) {
+          if (!isStillValid()) return null;
+          return { bytes: origBytes, mime: 'image/gif' };
+        }
+      } catch {
+        // 无法读取帧数时继续常规处理
+      }
+    }
+
+    const spec = IMAGE_ATTACHMENT_VARIANT_SPECS[variant];
+    try {
+      const webpBytes = await sharp(origBytes)
+        .rotate()
+        .resize({
+          width: spec.width,
+          height: spec.height,
+          fit: 'inside',
+          withoutEnlargement: true,
+        })
+        .webp({ quality: spec.quality, effort: 1 })
+        .toBuffer();
+
+      if (!isStillValid()) return null;
+
+      if (originalMime === 'image/webp' && webpBytes.length >= origBytes.length) {
+        return { bytes: origBytes, mime: 'image/webp' };
+      }
+
+      // 异步原子落盘，并在写前/改名前/入缓存前三重校验删除代次与原图存续，防止删除与转码交错造成残留
+      const tmpPath = `${derivedPath}.tmp-${process.pid}-${crypto.randomBytes(4).toString('hex')}`;
+      try {
+        await fs.promises.writeFile(tmpPath, webpBytes, { mode: 0o600 });
+        if (!isStillValid()) {
+          await fs.promises.unlink(tmpPath).catch(() => {});
+          return null;
+        }
+        await fs.promises.rename(tmpPath, derivedPath);
+        if (!isStillValid()) {
+          await fs.promises.unlink(derivedPath).catch(() => {});
+          evictAttachmentVariantCacheKey(derivedPath);
+          return null;
+        }
+      } catch {
+        await fs.promises.unlink(tmpPath).catch(() => {});
+        if (!isStillValid()) {
+          evictAttachmentVariantCacheKey(derivedPath);
+          return null;
+        }
+      }
+
+      if (!isStillValid()) {
+        await fs.promises.unlink(derivedPath).catch(() => {});
+        evictAttachmentVariantCacheKey(derivedPath);
+        return null;
+      }
+      const entry: CachedAttachmentImage = { bytes: webpBytes, mime: 'image/webp' };
+      putAttachmentVariantCache(derivedPath, entry);
+      return entry;
+    } catch {
+      if (!isStillValid()) return null;
+      return { bytes: origBytes, mime: originalMime || 'image/png' };
+    }
+  })();
+
+  inFlightAttachmentVariantBuilds.set(derivedPath, buildPromise);
   try {
-    fs.unlinkSync(fullPath);
-  } catch (err) {
-    const code = (err as NodeJS.ErrnoException | null)?.code;
-    if (code !== 'ENOENT') {
-      console.warn(`[清理截图附件失败] file=${filePath} code=${code ?? 'unknown'}`);
+    return await buildPromise;
+  } finally {
+    if (inFlightAttachmentVariantBuilds.get(derivedPath) === buildPromise) {
+      inFlightAttachmentVariantBuilds.delete(derivedPath);
+    }
+  }
+}
+
+export function warmImageAttachmentThumbInBackground(
+  attachmentsDir: string,
+  filePath: string,
+  originalMime: string,
+): void {
+  void readImageAttachmentVariant(attachmentsDir, filePath, originalMime, 'thumb').catch(() => {});
+}
+
+export function deleteImageAttachmentFile(attachmentsDir: string, filePath: string): void {
+  const origFullPath = resolveSafeAttachmentPath(attachmentsDir, filePath);
+  if (origFullPath) {
+    bumpAttachmentGeneration(origFullPath);
+  }
+  const candidates = [
+    filePath,
+    derivedAttachmentFileName(filePath, 'thumb'),
+    derivedAttachmentFileName(filePath, 'preview'),
+  ];
+  for (const name of candidates) {
+    const fullPath = resolveSafeAttachmentPath(attachmentsDir, name);
+    if (!fullPath) continue;
+    inFlightAttachmentVariantBuilds.delete(fullPath);
+    evictAttachmentVariantCacheKey(fullPath);
+    try {
+      fs.unlinkSync(fullPath);
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException | null)?.code;
+      if (code !== 'ENOENT') {
+        console.warn(`[清理截图附件失败] file=${name} code=${code ?? 'unknown'}`);
+      }
     }
   }
 }

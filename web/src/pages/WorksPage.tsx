@@ -21,18 +21,33 @@ import {
   type WorkType,
 } from '@luobi/shared';
 import { apiFetch, isAbortError, withCoverVariant } from '../lib/api';
+import {
+  getViewCache,
+  getViewCacheToken,
+  isViewCacheTokenValid,
+  prefetchImageUrl,
+  setViewCache,
+} from '../lib/view-cache';
 import { ModalPortal } from '../components/ModalPortal';
 import { lazyWithRetry } from '../stores/version';
+import { preloadWorkspaceChunk } from '../App';
 import { ErrorBoundary } from '../components/ErrorBoundary';
 import { DialogModal, type DialogConfig } from '../components/DialogModal';
 import { CustomSelect } from '../components/CustomSelect';
 
-const ImportModal = lazyWithRetry(() =>
-  import('../components/ImportModal').then((m) => ({ default: m.ImportModal })),
-);
-const CoverModal = lazyWithRetry(() =>
-  import('../components/CoverModal').then((m) => ({ default: m.CoverModal })),
-);
+const loadImportModal = () =>
+  import('../components/ImportModal').then((m) => ({ default: m.ImportModal }));
+const loadCoverModal = () =>
+  import('../components/CoverModal').then((m) => ({ default: m.CoverModal }));
+
+const ImportModal = lazyWithRetry(loadImportModal);
+const CoverModal = lazyWithRetry(loadCoverModal);
+
+interface WorksCachePayload {
+  works: WorkSummaryDTO[];
+  coverGenEnabled: boolean;
+  runningXiaobaoTotal: number;
+}
 
 interface WorksPageProps {
   onOpenWork: (
@@ -61,10 +76,15 @@ function getCoverStyle(id: string): string {
 }
 
 export function WorksPage({ onOpenWork, onGoSubmissions }: WorksPageProps) {
-  const [works, setWorks] = useState<WorkSummaryDTO[]>([]);
-  const [runningXiaobaoTotal, setRunningXiaobaoTotal] = useState(0);
-  const [coverGenEnabled, setCoverGenEnabled] = useState(false);
-  const [loading, setLoading] = useState(true);
+  const initialCache = getViewCache<WorksCachePayload>('works:default', 120_000);
+  const [works, setWorks] = useState<WorkSummaryDTO[]>(() => initialCache?.works ?? []);
+  const [runningXiaobaoTotal, setRunningXiaobaoTotal] = useState(
+    () => initialCache?.runningXiaobaoTotal ?? 0,
+  );
+  const [coverGenEnabled, setCoverGenEnabled] = useState(
+    () => initialCache?.coverGenEnabled ?? false,
+  );
+  const [loading, setLoading] = useState(() => !initialCache);
   const [search, setSearch] = useState('');
   const [workTypeFilter, setWorkTypeFilter] = useState<'all' | WorkType>('all');
   const [statusFilter, setStatusFilter] = useState<'all' | 'writing' | 'completed'>('all');
@@ -106,6 +126,7 @@ export function WorksPage({ onOpenWork, onGoSubmissions }: WorksPageProps) {
         return;
       }
 
+      const reqToken = getViewCacheToken();
       const controller = new AbortController();
       let myFgSeq = 0;
       if (silent) {
@@ -132,7 +153,7 @@ export function WorksPage({ onOpenWork, onGoSubmissions }: WorksPageProps) {
           `/api/works?${qs.toString()}`,
           { signal: controller.signal },
         );
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted || !isViewCacheTokenValid(reqToken)) return;
         if (!silent && myFgSeq !== fgSeqRef.current) return;
         const prevList = worksRef.current;
         const pendingToasts: Array<{ kind: 'success' | 'error'; text: string }> = [];
@@ -199,16 +220,31 @@ export function WorksPage({ onOpenWork, onGoSubmissions }: WorksPageProps) {
         for (const item of pendingToasts) {
           showToast(item.kind, item.text);
         }
-        if (typeof res.runningXiaobaoTotal === 'number') {
-          setRunningXiaobaoTotal(res.runningXiaobaoTotal);
-        } else {
-          setRunningXiaobaoTotal(res.works.filter((w) => w.xiaobaoRunning).length);
-        }
+        const nextRunning =
+          typeof res.runningXiaobaoTotal === 'number'
+            ? res.runningXiaobaoTotal
+            : res.works.filter((w) => w.xiaobaoRunning).length;
+        setRunningXiaobaoTotal(nextRunning);
+        const nextCoverGenEnabled =
+          typeof res.coverGenEnabled === 'boolean' ? res.coverGenEnabled : coverGenEnabled;
         if (typeof res.coverGenEnabled === 'boolean') {
           setCoverGenEnabled(res.coverGenEnabled);
         }
+        if (!search.trim() && statusFilter === 'all' && workTypeFilter === 'all') {
+          setViewCache<WorksCachePayload>(
+            'works:default',
+            {
+              works: res.works,
+              coverGenEnabled: nextCoverGenEnabled,
+              runningXiaobaoTotal: nextRunning,
+            },
+            reqToken,
+          );
+        }
       } catch (err) {
-        if (isAbortError(err) || controller.signal.aborted) return;
+        if (isAbortError(err) || controller.signal.aborted || !isViewCacheTokenValid(reqToken)) {
+          return;
+        }
         if (!silent && myFgSeq === fgSeqRef.current) {
           showToast('error', err instanceof Error ? err.message : '加载作品列表失败');
         }
@@ -223,20 +259,48 @@ export function WorksPage({ onOpenWork, onGoSubmissions }: WorksPageProps) {
             fgAbortRef.current = null;
           }
           fgInflightRef.current = false;
-          setLoading(false);
+          if (isViewCacheTokenValid(reqToken)) {
+            setLoading(false);
+          }
         }
       }
     },
     [search, statusFilter, workTypeFilter, showToast],
   );
 
+  const prevSearchRef = useRef(search);
+  const initialMountSilentHitRef = useRef(Boolean(initialCache));
   useEffect(() => {
-    const timer = setTimeout(() => void loadWorks(false), 180);
+    const searchChanged = prevSearchRef.current !== search;
+    prevSearchRef.current = search;
+    const isDefaultFilter = !search.trim() && statusFilter === 'all' && workTypeFilter === 'all';
+    // 仅首次挂载命中同一默认筛选缓存时走静默刷新；后续任意筛选切回全部都立即走前台请求
+    const shouldSilentRefresh = initialMountSilentHitRef.current && isDefaultFilter;
+    initialMountSilentHitRef.current = false;
+    // 仅当搜索框文字变化时防抖 150ms；首屏挂载与筛选按钮点击立刻请求
+    if (searchChanged) {
+      const timer = setTimeout(() => void loadWorks(false), 150);
+      return () => {
+        clearTimeout(timer);
+        fgAbortRef.current?.abort();
+        fgInflightRef.current = false;
+      };
+    }
+    void loadWorks(shouldSilentRefresh);
     return () => {
-      clearTimeout(timer);
       fgAbortRef.current?.abort();
+      fgInflightRef.current = false;
     };
-  }, [loadWorks]);
+  }, [loadWorks, search, statusFilter, workTypeFilter]);
+
+  // 书架空闲时预加载封面预览与导入弹窗分包，保证点击弹窗零等待（同步直出跳过 Suspense 300ms 节流）
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void CoverModal.preload().catch(() => {});
+      void ImportModal.preload().catch(() => {});
+    }, 80);
+    return () => window.clearTimeout(timer);
+  }, []);
 
   // 有作品正在后台绘制封面或小豹正在后台创作时 2.5s 串行轻轮询；空闲可见时每 15s 轻量同步且切回前台立刻拉一次
   const hasGeneratingCover = works.some((w) => w.coverGenerating);
@@ -527,6 +591,12 @@ export function WorksPage({ onOpenWork, onGoSubmissions }: WorksPageProps) {
           return (
             <div
               key={work.id}
+              onPointerEnter={() => {
+                preloadWorkspaceChunk();
+                if (work.coverUrl) {
+                  prefetchImageUrl(withCoverVariant(work.coverUrl, 'preview'));
+                }
+              }}
               style={{ animationDelay: `${Math.min(idx, 7) * 26}ms` }}
               className="luobi-stagger-item luobi-card-interactive h-[176px] bg-paper rounded-xl border border-line hover:border-brand-border shadow-card p-3.5 flex gap-3.5 relative group"
             >
@@ -559,8 +629,8 @@ export function WorksPage({ onOpenWork, onGoSubmissions }: WorksPageProps) {
                     <img
                       src={withCoverVariant(work.coverUrl, 'thumb')}
                       alt={work.title}
-                      loading={idx < 8 ? 'eager' : 'lazy'}
-                      fetchPriority={idx < 4 ? 'high' : 'auto'}
+                      loading={idx < 12 ? 'eager' : 'lazy'}
+                      fetchPriority={idx < 6 ? 'high' : 'auto'}
                       decoding="async"
                       className="w-full h-full object-cover transition-transform duration-300 ease-out group-hover/cover:scale-[1.04]"
                     />

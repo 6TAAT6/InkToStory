@@ -134,7 +134,7 @@ function inferAudience(book: TrendBookItemDTO, channel: 'male' | 'female' | 'all
   return 'all';
 }
 
-function BookCover({ cover, title }: { cover: string; title: string }) {
+function BookCover({ cover, title, eager = false }: { cover: string; title: string; eager?: boolean }) {
   const [broken, setBroken] = useState(false);
   useEffect(() => {
     setBroken(false);
@@ -152,7 +152,9 @@ function BookCover({ cover, title }: { cover: string; title: string }) {
     <img
       src={cover}
       alt={title}
-      loading="lazy"
+      loading={eager ? 'eager' : 'lazy'}
+      fetchPriority={eager ? 'high' : 'auto'}
+      decoding="async"
       referrerPolicy="no-referrer"
       onError={() => setBroken(true)}
       className="w-16 h-[86px] shrink-0 rounded-lg object-cover border border-line bg-surface"
@@ -359,7 +361,6 @@ export function TrendsPage({ onOpenWork }: TrendsPageProps) {
   useEffect(() => {
     let cancelled = false;
     let idleTimer: ReturnType<typeof setTimeout> | null = null;
-    let idleHandle: number | null = null;
 
     void loadSummary();
     void loadBoard({
@@ -407,15 +408,8 @@ export function TrendsPage({ onOpenWork }: TrendsPageProps) {
         }
       };
 
-      const win = window as Window & {
-        requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
-        cancelIdleCallback?: (id: number) => void;
-      };
-      if (typeof win.requestIdleCallback === 'function') {
-        idleHandle = win.requestIdleCallback(runPrewarm, { timeout: 1500 });
-      } else {
-        idleTimer = setTimeout(runPrewarm, 800);
-      }
+      // 首屏渲染完毕后再延迟 550ms 预热其余 4 家默认榜，避免与当前榜单封面图争抢并发带宽
+      idleTimer = setTimeout(runPrewarm, 550);
     });
 
     return () => {
@@ -424,10 +418,6 @@ export function TrendsPage({ onOpenWork }: TrendsPageProps) {
       summaryAbortRef.current?.abort();
       prewarmAbortRef.current?.abort();
       if (idleTimer !== null) clearTimeout(idleTimer);
-      const win = window as Window & { cancelIdleCallback?: (id: number) => void };
-      if (idleHandle !== null && typeof win.cancelIdleCallback === 'function') {
-        win.cancelIdleCallback(idleHandle);
-      }
     };
   }, [loadBoard, loadSummary]);
 
@@ -1141,7 +1131,7 @@ export function TrendsPage({ onOpenWork }: TrendsPageProps) {
                   ref={bookListScrollRef}
                   className="max-h-[70vh] lg:h-[min(74vh,780px)] min-h-[420px] overflow-y-auto overscroll-contain p-3.5 space-y-3 bg-surface/40"
                 >
-                  {filteredBooks.map((book) => {
+                  {filteredBooks.map((book, idx) => {
                     const expanded = Boolean(expandedIntroIds[book.bookId]);
                     return (
                       <div
@@ -1180,7 +1170,7 @@ export function TrendsPage({ onOpenWork }: TrendsPageProps) {
                             ) : null}
                           </div>
 
-                          <BookCover cover={book.cover} title={book.title} />
+                          <BookCover cover={book.cover} title={book.title} eager={idx < 12} />
 
                           <div className="min-w-0 flex-1 space-y-1.5">
                             <div className="flex flex-wrap items-start justify-between gap-2">

@@ -80,6 +80,7 @@ import {
   readCoverImageVariant,
   readImageGenRuntimePlan,
   startCoverGenerationBackground,
+  warmCoverVariantsInBackground,
 } from '../lib/cover-gen.js';
 import { formatUpstreamErrorMessage } from '../lib/relay.js';
 import {
@@ -179,27 +180,38 @@ const RestoreRevisionSchema = z.object({
   expectedVersion: z.number().int().positive().optional(),
 });
 
-const CreateCharacterSchema = z.object({
+// Zod 4 下对带 .default() 的 Schema 调用 .partial() 仍会为缺席字段填默认值，因此抽取无默认值基础规则供 PATCH 使用
+const CharacterFieldsBaseSchema = z.object({
   name: z.string().trim().min(1, '请输入人物姓名').max(80),
-  aliases: z.array(z.string().trim().min(1).max(40)).max(12).default([]),
-  roleType: z.string().trim().min(1).max(40).default('主要角色'),
+  aliases: z.array(z.string().trim().min(1).max(40)).max(12),
+  roleType: z.string().trim().min(1).max(40),
   profileJson: z.string().optional(),
   profileText: z.string().optional(),
-  currentStateText: z.string().max(4000).default(''),
+  currentStateText: z.string().max(4000),
 });
 
-const UpdateCharacterSchema = CreateCharacterSchema.partial().extend({
+const CreateCharacterSchema = CharacterFieldsBaseSchema.extend({
+  aliases: CharacterFieldsBaseSchema.shape.aliases.default([]),
+  roleType: CharacterFieldsBaseSchema.shape.roleType.default('主要角色'),
+  currentStateText: CharacterFieldsBaseSchema.shape.currentStateText.default(''),
+});
+
+const UpdateCharacterSchema = CharacterFieldsBaseSchema.partial().extend({
   expectedUpdatedAt: z.string().min(1).optional(),
 });
 
-const CreateWorldSettingSchema = z.object({
-  category: z.string().trim().min(1).max(40).default('世界规则'),
+const WorldSettingFieldsBaseSchema = z.object({
+  category: z.string().trim().min(1).max(40),
   title: z.string().trim().min(1, '请输入设定标题').max(120),
   contentJson: z.string().optional(),
   contentText: z.string().optional(),
 });
 
-const UpdateWorldSettingSchema = CreateWorldSettingSchema.partial().extend({
+const CreateWorldSettingSchema = WorldSettingFieldsBaseSchema.extend({
+  category: WorldSettingFieldsBaseSchema.shape.category.default('世界规则'),
+});
+
+const UpdateWorldSettingSchema = WorldSettingFieldsBaseSchema.partial().extend({
   expectedUpdatedAt: z.string().min(1).optional(),
 });
 
@@ -233,13 +245,15 @@ const BatchApplySettingsBodySchema = z.object({
   worldSettings: z.array(ApplyWorldSettingItemSchema).max(30).default([]),
 });
 
-const CreateInspirationSchema = z.object({
+const InspirationFieldsBaseSchema = z.object({
   title: z.string().trim().min(1, '请输入灵感标题').max(120),
   contentJson: z.string().optional(),
   contentText: z.string().optional(),
 });
 
-const UpdateInspirationSchema = CreateInspirationSchema.partial().extend({
+const CreateInspirationSchema = InspirationFieldsBaseSchema;
+
+const UpdateInspirationSchema = InspirationFieldsBaseSchema.partial().extend({
   expectedUpdatedAt: z.string().min(1).optional(),
 });
 
@@ -610,6 +624,21 @@ export function createWorksRoutes(
     });
 
     const coverGenEnabled = Boolean(readImageGenRuntimePlan(db, config));
+    // 响应发回后在下一事件循环非阻塞预热前 12 本缩略图与前 4 本预览图，避免与当前 JSON 序列化抢占 CPU
+    const topCoverFiles = filtered
+      .slice(0, 12)
+      .map((w) => w.coverImageFile)
+      .filter((f): f is string => Boolean(f));
+    if (topCoverFiles.length > 0) {
+      setImmediate(() => {
+        warmCoverVariantsInBackground(config.coversDir, topCoverFiles, ['thumb']);
+      });
+      // 较重的 preview 预览图延后 300ms 预热，避免与首屏 12 张 thumb 缩略图冷解码争抢 CPU
+      const previewTimer = setTimeout(() => {
+        warmCoverVariantsInBackground(config.coversDir, topCoverFiles.slice(0, 4), ['preview']);
+      }, 300);
+      previewTimer.unref?.();
+    }
     return c.json({ works: summaries, coverGenEnabled, runningXiaobaoTotal });
   });
 
@@ -1163,7 +1192,32 @@ export function createWorksRoutes(
     };
 
     const coverGenEnabled = Boolean(readImageGenRuntimePlan(db, config));
-    return c.json({ work: detail, coverGenEnabled });
+    let initialChapter: ChapterDTO | null = null;
+    if (c.req.query('includeInitialChapter') === '1') {
+      const requestedId = c.req.query('initialChapterId')?.trim();
+      const targetId =
+        (requestedId && chapterRows.some((ch) => ch.id === requestedId) ? requestedId : null) ??
+        chapterRows[0]?.id ??
+        null;
+      if (targetId) {
+        const chRow = db
+          .select()
+          .from(chapters)
+          .where(and(eq(chapters.id, targetId), eq(chapters.workId, workId)))
+          .get();
+        if (chRow) {
+          const mem = memMap.get(chRow.id);
+          const freshMemory = Boolean(mem && (mem.isLocked || mem.sourceVersion === chRow.contentVersion));
+          initialChapter = toChapterDTO(
+            chRow,
+            freshMemory ? { isLocked: Boolean(mem?.isLocked) } : undefined,
+          );
+        }
+      }
+    }
+    return c.json(
+      initialChapter ? { work: detail, coverGenEnabled, initialChapter } : { work: detail, coverGenEnabled },
+    );
   });
 
   // ===== 轻量封面状态轮询接口（仅投影封面列，不读正文/大纲/卷章；统一规范路径 /cover/status） =====

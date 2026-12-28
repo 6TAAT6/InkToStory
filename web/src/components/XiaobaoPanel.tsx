@@ -89,8 +89,10 @@ import {
   streamXiaobaoChat,
   streamXiaobaoRun,
   undoXiaobaoMessageActions,
+  withCoverVariant,
   type StreamChatEvent,
 } from '../lib/api';
+import { prefetchImageUrl } from '../lib/view-cache';
 import { AgentActionsCard } from './AgentActionsCard';
 import { FormattedAiText } from './FormattedAiText';
 import {
@@ -848,20 +850,24 @@ const ChatMessageItem = React.memo(function ChatMessageItem({
           >
             {imageAttachments.map((att) => {
               const imgUrl = att.url || `/api/chat/attachments/${encodeURIComponent(att.id)}/content`;
+              const thumbUrl = withCoverVariant(imgUrl, 'thumb');
+              const previewUrl = withCoverVariant(imgUrl, 'preview');
               return (
                 <button
                   key={att.id}
                   type="button"
                   onClick={() => onPreviewImage(att)}
+                  onPointerEnter={() => prefetchImageUrl(previewUrl)}
                   title={`点击查看大图：${att.fileName}`}
                   className={`group relative overflow-hidden rounded-xl border border-line bg-paper/80 shadow-xs hover:border-brand/60 transition cursor-pointer ${
                     imageAttachments.length === 1 ? 'max-w-[220px] max-h-[180px]' : 'w-20 h-20'
                   }`}
                 >
                   <img
-                    src={imgUrl}
+                    src={thumbUrl}
                     alt={att.fileName}
-                    loading="lazy"
+                    loading="eager"
+                    decoding="async"
                     className={`w-full h-full object-cover transition duration-200 group-hover:scale-[1.03] ${
                       imageAttachments.length === 1 ? 'max-h-[180px]' : ''
                     }`}
@@ -5020,12 +5026,24 @@ export const XiaobaoPanel = React.memo(
                   <button
                     type="button"
                     onClick={() => openPreviewImage(att)}
+                    onPointerEnter={() =>
+                      prefetchImageUrl(
+                        withCoverVariant(
+                          att.url || `/api/chat/attachments/${encodeURIComponent(att.id)}/content`,
+                          'preview',
+                        ),
+                      )
+                    }
                     title={`点击查看大图：${att.fileName}`}
                     className="w-full h-full block cursor-pointer"
                   >
                     <img
-                      src={att.url || `/api/chat/attachments/${encodeURIComponent(att.id)}/content`}
+                      src={withCoverVariant(
+                        att.url || `/api/chat/attachments/${encodeURIComponent(att.id)}/content`,
+                        'thumb',
+                      )}
                       alt={att.fileName}
+                      decoding="async"
                       className="w-full h-full object-cover"
                     />
                   </button>
@@ -5940,11 +5958,14 @@ export const XiaobaoPanel = React.memo(
                 </button>
               </div>
               <img
-                src={
+                src={withCoverVariant(
                   previewImage.url ||
-                  `/api/chat/attachments/${encodeURIComponent(previewImage.id)}/content`
-                }
+                    `/api/chat/attachments/${encodeURIComponent(previewImage.id)}/content`,
+                  'preview',
+                )}
                 alt={previewImage.fileName}
+                fetchPriority="high"
+                decoding="async"
                 className="max-w-[92vw] max-h-[82vh] object-contain rounded-xl border border-white/15 bg-black/40 shadow-2xl"
               />
             </div>

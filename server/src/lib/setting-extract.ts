@@ -152,13 +152,13 @@ export function parseExtractedSettingsJson(rawText: string): {
   // 逐条宽容过滤不完整条目，并在 parse 前截断至上限 30 条，避免超量候选导致整批校验报错作废
   const safeCharacters = normalizedInput.characters
     .map((item) => RawCharacterItemSchema.safeParse(item))
-    .filter((r): r is z.SafeParseSuccess<z.infer<typeof RawCharacterItemSchema>> => r.success)
+    .filter((r): r is z.ZodSafeParseSuccess<z.infer<typeof RawCharacterItemSchema>> => r.success)
     .map((r) => r.data)
     .slice(0, 30);
 
   const safeWorldSettings = normalizedInput.worldSettings
     .map((item) => RawWorldSettingItemSchema.safeParse(item))
-    .filter((r): r is z.SafeParseSuccess<z.infer<typeof RawWorldSettingItemSchema>> => r.success)
+    .filter((r): r is z.ZodSafeParseSuccess<z.infer<typeof RawWorldSettingItemSchema>> => r.success)
     .map((r) => r.data)
     .slice(0, 30);
 

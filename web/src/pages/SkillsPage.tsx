@@ -16,7 +16,13 @@ import {
   type SkillDTO,
   type SkillScope,
 } from '@luobi/shared';
-import { apiFetch } from '../lib/api';
+import { apiFetch, isAbortError } from '../lib/api';
+import {
+  getViewCache,
+  getViewCacheToken,
+  isViewCacheTokenValid,
+  setViewCache,
+} from '../lib/view-cache';
 import { useAuth } from '../stores/auth';
 import { DialogModal, type DialogConfig } from '../components/DialogModal';
 import { ModalPortal } from '../components/ModalPortal';
@@ -25,8 +31,9 @@ const PREFERRED_CATEGORY_ORDER = SKILL_CATEGORIES;
 
 export function SkillsPage() {
   const { user } = useAuth();
-  const [skills, setSkills] = useState<SkillDTO[]>([]);
-  const [loading, setLoading] = useState(true);
+  const cachedSkills = getViewCache<SkillDTO[]>('skills:all', 120_000);
+  const [skills, setSkills] = useState<SkillDTO[]>(() => cachedSkills ?? []);
+  const [loading, setLoading] = useState(() => !cachedSkills);
   const [activeCategory, setActiveCategory] = useState<string>('全部');
   const [searchQuery, setSearchQuery] = useState('');
   const [modalOpen, setModalOpen] = useState(false);
@@ -43,18 +50,53 @@ export function SkillsPage() {
   const [copiedPrompt, setCopiedPrompt] = useState(false);
   const [dialog, setDialog] = useState<DialogConfig | null>(null);
 
-  const loadSkills = useCallback(async () => {
-    setLoading(true);
+  const loadAbortRef = useRef<AbortController | null>(null);
+  const loadSeqRef = useRef(0);
+
+  const loadSkills = useCallback(async (silent = false) => {
+    const reqToken = getViewCacheToken();
+    loadAbortRef.current?.abort();
+    const controller = new AbortController();
+    loadAbortRef.current = controller;
+    const mySeq = ++loadSeqRef.current;
+    if (!silent) setLoading(true);
     try {
-      const res = await apiFetch<{ skills: SkillDTO[] }>('/api/skills');
+      const res = await apiFetch<{ skills: SkillDTO[] }>('/api/skills', {
+        signal: controller.signal,
+      });
+      if (
+        controller.signal.aborted ||
+        loadSeqRef.current !== mySeq ||
+        !isViewCacheTokenValid(reqToken)
+      ) {
+        return;
+      }
       setSkills(res.skills);
+      setViewCache('skills:all', res.skills, reqToken);
+    } catch (err) {
+      if (isAbortError(err) || controller.signal.aborted || !isViewCacheTokenValid(reqToken)) {
+        return;
+      }
     } finally {
-      setLoading(false);
+      if (loadAbortRef.current === controller) {
+        loadAbortRef.current = null;
+      }
+      if (
+        !silent &&
+        !controller.signal.aborted &&
+        loadSeqRef.current === mySeq &&
+        isViewCacheTokenValid(reqToken)
+      ) {
+        setLoading(false);
+      }
     }
   }, []);
 
   useEffect(() => {
-    void loadSkills();
+    void loadSkills(Boolean(getViewCache<SkillDTO[]>('skills:all', 120_000)));
+    return () => {
+      loadAbortRef.current?.abort();
+    };
   }, [loadSkills]);
 
   const viewingSkill = useMemo(

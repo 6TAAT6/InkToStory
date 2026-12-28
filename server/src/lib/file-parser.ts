@@ -1,11 +1,17 @@
 import { isUtf8 } from 'node:buffer';
 import { win32 as path } from 'node:path';
-import { createInflateRaw, inflateRawSync } from 'node:zlib';
+import { createInflateRaw } from 'node:zlib';
 import iconv from 'iconv-lite';
 import mammoth from 'mammoth';
 import { extractText as extractPdfTextRaw } from 'unpdf';
 import WordExtractor from 'word-extractor';
-import * as XLSX from 'xlsx';
+import XLSX from 'xlsx';
+import type { CellObject, Range, WorkBook, WorkSheet } from 'xlsx';
+
+const xlsxSsf = XLSX.SSF;
+if (typeof xlsxSsf?.is_date !== 'function' || typeof xlsxSsf?.parse_date_code !== 'function') {
+  throw new Error('XLSX.SSF 日期格式解析器不可用，请确认使用 xlsx 默认导出');
+}
 
 export const MAX_ZIP_UNCOMPRESSED_BYTES = 80 * 1024 * 1024;
 export const MAX_ZIP_SINGLE_ENTRY_BYTES = 40 * 1024 * 1024;
@@ -13,6 +19,7 @@ const MAX_ATTACHMENT_EXTRACTED_CHARS = 300_000;
 const MAX_SPREADSHEET_SHEETS = 30;
 const MAX_SPREADSHEET_ROWS_PER_SHEET = 5_000;
 const MAX_SPREADSHEET_COLS = 64;
+const DANGEROUS_SHEET_NAMES = new Set(['__proto__', 'constructor', 'prototype']);
 
 export const SUPPORTED_ATTACHMENT_EXTENSIONS = new Set([
   '.txt',
@@ -330,47 +337,6 @@ export async function assertSafeZipBudgetAsync(
   }));
 }
 
-/**
- * 同步校验 ZIP 容器结构并按硬预算试解压所有压缩条目（保留供同步调用方兼容，严格执行单条 40 MiB / 累计 80 MiB 上限）。
- */
-export function assertSafeZipBudget(buffer: Buffer, docLabel = '.docx 文档'): ZipEntryRef[] {
-  const { entries, corruptMsg, tooLargeMsg } = parseZipCentralDirectory(buffer, docLabel);
-  let actualTotal = 0;
-
-  for (const entry of entries) {
-    const remainingBudget = Math.min(
-      MAX_ZIP_SINGLE_ENTRY_BYTES,
-      MAX_ZIP_UNCOMPRESSED_BYTES - actualTotal,
-    );
-    if (entry.method === 0) {
-      if (entry.compressedSize > remainingBudget) {
-        throw new Error(tooLargeMsg);
-      }
-      actualTotal += entry.compressedSize;
-    } else if (entry.method === 8) {
-      try {
-        const inflated = inflateRawSync(buffer.subarray(entry.dataStart, entry.dataEnd), {
-          maxOutputLength: remainingBudget,
-        });
-        actualTotal += inflated.length;
-      } catch (err) {
-        const code = (err as { code?: string })?.code;
-        if (code === 'ERR_BUFFER_TOO_LARGE') {
-          throw new Error(tooLargeMsg);
-        }
-        throw new Error(corruptMsg, { cause: err });
-      }
-    }
-  }
-
-  return entries.map(({ name, method, dataStart, dataEnd }) => ({
-    name,
-    method,
-    dataStart,
-    dataEnd,
-  }));
-}
-
 function readZipEntryBufferAsync(buffer: Buffer, entry: ZipEntryRef): Promise<Buffer> {
   const slice = buffer.subarray(entry.dataStart, entry.dataEnd);
   if (entry.method === 0) return Promise.resolve(slice);
@@ -638,10 +604,97 @@ export async function extractWordOrWpsText(buffer: Buffer, ext: string): Promise
   throw new Error(`无法读取 ${label}，请确认文件完整未损坏，或在 WPS 中另存为 .docx 后重试`);
 }
 
+const SHEET_TRUNC_SUFFIX = '\n（表格行数较多，已自动截取前段核心内容供参考）';
+const CSV_TRUNC_SUFFIX = '\n（表格内容较长，已自动截取前段供参考）';
+
+function pad2(n: number): string {
+  return String(n).padStart(2, '0');
+}
+
+/** 按 Excel 序列号纯数学解析日历日期，彻底摆脱本地时区及上海 1899 历史偏移影响 */
+function formatExcelSerialDate(serial: number, date1904: boolean): string {
+  const parsed = xlsxSsf.parse_date_code(serial, { date1904 });
+  if (!parsed || !Number.isFinite(parsed.y) || !Number.isFinite(parsed.m) || !Number.isFinite(parsed.d)) {
+    return String(serial);
+  }
+  const datePart = `${parsed.y}-${pad2(parsed.m)}-${pad2(parsed.d)}`;
+  if (parsed.H || parsed.M || parsed.S) {
+    return `${datePart} ${pad2(parsed.H)}:${pad2(parsed.M)}`;
+  }
+  return datePart;
+}
+
+/** 从工作表单元格提取保真值：日期按日历格式化，普通数值保留完整精确原值不走科学计数法或舍入 */
+function extractSheetCellValue(cell: CellObject | undefined, date1904: boolean): string {
+  if (!cell || cell.v === null || cell.v === undefined) return '';
+  if (cell.t === 'd' && cell.v instanceof Date && !Number.isNaN(cell.v.getTime())) {
+    const y = cell.v.getUTCFullYear();
+    const m = pad2(cell.v.getUTCMonth() + 1);
+    const d = pad2(cell.v.getUTCDate());
+    const hh = cell.v.getUTCHours();
+    const mm = cell.v.getUTCMinutes();
+    return hh || mm ? `${y}-${m}-${d} ${pad2(hh)}:${pad2(mm)}` : `${y}-${m}-${d}`;
+  }
+  if (cell.t === 'n' && typeof cell.v === 'number') {
+    if (typeof cell.z === 'string' && cell.z.length > 0 && cell.z.length <= 128) {
+      let isDateFmt = false;
+      try {
+        isDateFmt = xlsxSsf.is_date(cell.z);
+      } catch {
+        // 仅在单元格自定义格式码本身语法异常时回退精确原始数值
+        isDateFmt = false;
+      }
+      if (isDateFmt) {
+        return formatExcelSerialDate(cell.v, date1904);
+      }
+    }
+    return String(cell.v);
+  }
+  if (cell.t === 'b') {
+    return cell.v ? 'TRUE' : 'FALSE';
+  }
+  return escapeMdCell(cell.v);
+}
+
+/** 直接按钳制后的单元格网格提取二维行数组，避免 sheet_to_json(raw:false) 导致大整数变科学计数法或小数被舍入 */
+function extractSheetRowsExact(sheet: WorkSheet, date1904: boolean): string[][] {
+  if (typeof sheet['!ref'] !== 'string') return [];
+  let range: Range;
+  try {
+    range = XLSX.utils.decode_range(sheet['!ref']);
+  } catch {
+    return [];
+  }
+  const maxRowIdx = Math.min(range.e.r, range.s.r + MAX_SPREADSHEET_ROWS_PER_SHEET);
+  const maxColIdx = Math.min(range.e.c, range.s.c + MAX_SPREADSHEET_COLS - 1);
+  const rows: string[][] = [];
+
+  for (let r = range.s.r; r <= maxRowIdx; r++) {
+    const row: string[] = [];
+    let hasValue = false;
+    for (let c = range.s.c; c <= maxColIdx; c++) {
+      const addr = XLSX.utils.encode_cell({ r, c });
+      const cell = Object.prototype.hasOwnProperty.call(sheet, addr)
+        ? (sheet[addr] as CellObject | undefined)
+        : undefined;
+      const text = escapeMdCell(extractSheetCellValue(cell, date1904));
+      if (text) hasValue = true;
+      row.push(text);
+    }
+    if (hasValue) {
+      rows.push(row);
+    }
+  }
+  return rows;
+}
+
 function escapeMdCell(val: unknown): string {
   if (val === null || val === undefined) return '';
   if (val instanceof Date && !Number.isNaN(val.getTime())) {
-    return val.toISOString().slice(0, 10);
+    const y = val.getFullYear();
+    const m = pad2(val.getMonth() + 1);
+    const d = pad2(val.getDate());
+    return `${y}-${m}-${d}`;
   }
   return String(val)
     .replace(/\r\n?|\n/g, ' ')
@@ -649,13 +702,18 @@ function escapeMdCell(val: unknown): string {
     .trim();
 }
 
-function rowsToMarkdownTable(rows: unknown[][], maxCharsRemaining: number): { text: string; truncated: boolean } {
+function rowsToMarkdownTable(
+  rows: unknown[][],
+  maxCharsRemaining: number,
+  reserveSuffixChars = 0,
+): { text: string; truncated: boolean } {
   const nonEmptyRows = rows
     .slice(0, MAX_SPREADSHEET_ROWS_PER_SHEET)
     .map((r) => (Array.isArray(r) ? r.map(escapeMdCell) : []))
     .filter((r) => r.some((cell) => cell.length > 0));
 
   if (nonEmptyRows.length === 0) return { text: '', truncated: false };
+  if (maxCharsRemaining <= 0) return { text: '', truncated: true };
 
   const colCount = Math.min(
     60,
@@ -668,23 +726,42 @@ function rowsToMarkdownTable(rows: unknown[][], maxCharsRemaining: number): { te
     return `| ${padded.join(' | ')} |`;
   };
 
-  const lines: string[] = [];
-  let charCount = 0;
   let truncated = rows.length > MAX_SPREADSHEET_ROWS_PER_SHEET;
-
   const headerLine = normalizeRow(nonEmptyRows[0]!);
   const sepLine = `| ${Array.from({ length: colCount }, () => '---').join(' | ')} |`;
-  lines.push(headerLine, sepLine);
-  charCount += headerLine.length + sepLine.length + 2;
+  const headerBlock = `${headerLine}\n${sepLine}`;
+  const budgetForTrunc = Math.max(0, maxCharsRemaining - reserveSuffixChars);
+
+  // 先按真实可用预算尝试完整输出，仅在确认放不下或超出行数上限时才触发截断并回退预留提示空间
+  if (headerBlock.length > maxCharsRemaining) {
+    if (budgetForTrunc <= 0) return { text: '', truncated: true };
+    return { text: headerBlock.slice(0, budgetForTrunc), truncated: true };
+  }
+
+  const lines: string[] = [headerLine, sepLine];
+  let totalLen = headerBlock.length;
 
   for (let i = 1; i < nonEmptyRows.length; i++) {
     const line = normalizeRow(nonEmptyRows[i]!);
-    if (charCount + line.length + 1 > maxCharsRemaining) {
+    const nextLen = totalLen + 1 + line.length;
+    if (nextLen > maxCharsRemaining) {
       truncated = true;
       break;
     }
     lines.push(line);
-    charCount += line.length + 1;
+    totalLen = nextLen;
+  }
+
+  // 确认发生截断后，逐行回退直到为截断提示留足精确空间
+  if (truncated) {
+    while (lines.length > 2 && totalLen > budgetForTrunc) {
+      const removed = lines.pop()!;
+      totalLen -= removed.length + 1;
+    }
+    if (totalLen > budgetForTrunc) {
+      if (budgetForTrunc <= 0) return { text: '', truncated: true };
+      return { text: lines.join('\n').slice(0, budgetForTrunc), truncated: true };
+    }
   }
 
   return { text: lines.join('\n'), truncated };
@@ -747,12 +824,19 @@ export async function extractSpreadsheetText(buffer: Buffer, ext: string): Promi
     await assertSafeZipBudgetAsync(buffer, label);
   }
 
-  let workbook: XLSX.WorkBook;
+  let workbook: WorkBook;
   try {
-    // 限制解析行数，防止稀疏大表在主线程构造百万级空单元格导致 OOM
+    // 读取阶段关闭公式、样式、HTML、VBA、本地 Date 及自动 SSF 文本格式化（避免 ReDoS 与时区偏移），仅保留格式码 cell.z 用于区分日历日期与精确原值数字
     workbook = XLSX.read(buffer, {
       type: 'buffer',
-      cellDates: true,
+      cellDates: false,
+      cellText: false,
+      cellFormula: false,
+      cellHTML: false,
+      cellNF: true,
+      cellStyles: false,
+      bookVBA: false,
+      bookDeps: false,
       sheetRows: MAX_SPREADSHEET_ROWS_PER_SHEET + 2,
     });
   } catch (err) {
@@ -761,57 +845,127 @@ export async function extractSpreadsheetText(buffer: Buffer, ext: string): Promi
     });
   }
 
-  const sheetNames = workbook.SheetNames.slice(0, MAX_SPREADSHEET_SHEETS);
-  const blocks: string[] = [];
-  let remaining = MAX_ATTACHMENT_EXTRACTED_CHARS;
+  // 读取后的工作表访问层防护：过滤 JS 原型链保留名并仅通过自有属性读取
+  const rawSheetNames = Array.isArray(workbook.SheetNames)
+    ? workbook.SheetNames.filter((name): name is string => typeof name === 'string')
+    : [];
+  const sheetNames = rawSheetNames
+    .filter((name) => !DANGEROUS_SHEET_NAMES.has(name))
+    .slice(0, MAX_SPREADSHEET_SHEETS);
+  if (rawSheetNames.length > 0 && sheetNames.length === 0) {
+    throw new Error(`${label}的工作表名称包含受限保留名，请重命名工作表后重试`);
+  }
+
+  const date1904 = Boolean(workbook.Workbook?.WBProps?.date1904);
+  const sheetsMap = workbook.Sheets;
+  const parsedSheets: Array<{ name: string; text: string; truncated: boolean }> = [];
+  let skippedTrailingSheet = false;
+
+  const formatParsedSheets = (
+    items: Array<{ name: string; text: string; truncated: boolean }>,
+  ): string => {
+    const showHeader = items.length > 1;
+    return items
+      .map(({ name, text, truncated }) => {
+        const header = showHeader ? `### 工作表：${name}\n` : '';
+        const suffix = truncated ? SHEET_TRUNC_SUFFIX : '';
+        return `${header}${text}${suffix}`;
+      })
+      .join('\n\n');
+  };
+
+  const calcMultiHeaderUsedChars = (
+    items: Array<{ name: string; text: string; truncated: boolean }>,
+  ): number =>
+    items.reduce(
+      (sum, item, idx) =>
+        sum +
+        (idx > 0 ? 2 : 0) +
+        `### 工作表：${item.name}\n`.length +
+        item.text.length +
+        (item.truncated ? SHEET_TRUNC_SUFFIX.length : 0),
+      0,
+    );
 
   for (const name of sheetNames) {
-    const sheet = workbook.Sheets[name];
+    if (!sheetsMap || !Object.prototype.hasOwnProperty.call(sheetsMap, name)) continue;
+    const sheet = sheetsMap[name];
     if (!sheet) continue;
-    // 钳制稀疏工作表 !ref 行列范围，避免远端孤立单元格在 sheet_to_json 阶段放大内存
-    if (typeof sheet['!ref'] === 'string') {
-      try {
-        const range = XLSX.utils.decode_range(sheet['!ref']);
-        const maxRowIdx = Math.min(range.e.r, range.s.r + MAX_SPREADSHEET_ROWS_PER_SHEET);
-        const maxColIdx = Math.min(range.e.c, range.s.c + MAX_SPREADSHEET_COLS - 1);
-        if (maxRowIdx < range.e.r || maxColIdx < range.e.c) {
-          sheet['!ref'] = XLSX.utils.encode_range({
-            s: range.s,
-            e: { r: maxRowIdx, c: maxColIdx },
-          });
-        }
-      } catch {
-        // 保持原范围由 sheet_to_json 兜底
-      }
-    }
-    const rows = XLSX.utils.sheet_to_json<unknown[]>(sheet, {
-      header: 1,
-      defval: '',
-      blankrows: false,
-    });
-    const { text, truncated } = rowsToMarkdownTable(rows, remaining);
-    if (!text) continue;
 
-    const header = sheetNames.length > 1 ? `### 工作表：${name}\n` : '';
-    const suffix = truncated ? '\n（表格行数较多，已自动截取前段核心内容供参考）' : '';
-    const block = `${header}${text}${suffix}`;
-    blocks.push(block);
-    remaining -= block.length;
-    if (remaining <= 200) break;
+    const rows = extractSheetRowsExact(sheet, date1904);
+    if (rows.length === 0) continue;
+
+    const headerLen = `### 工作表：${name}\n`.length;
+    const availableForBody =
+      parsedSheets.length > 0
+        ? MAX_ATTACHMENT_EXTRACTED_CHARS - calcMultiHeaderUsedChars(parsedSheets) - 2 - headerLen
+        : MAX_ATTACHMENT_EXTRACTED_CHARS;
+
+    if (availableForBody <= 0) {
+      skippedTrailingSheet = true;
+      break;
+    }
+
+    const { text, truncated } = rowsToMarkdownTable(
+      rows,
+      availableForBody,
+      SHEET_TRUNC_SUFFIX.length,
+    );
+    if (!text) {
+      skippedTrailingSheet = true;
+      break;
+    }
+
+    parsedSheets.push({ name, text, truncated });
   }
 
-  if (blocks.length === 0) {
+  if (parsedSheets.length === 0) {
     throw new Error(`${label}中没有可读取的单元格内容`);
   }
-  return blocks.join('\n\n');
+
+  // 若有后续非空工作表因预算耗尽被跳过，确认末尾附带完整截断提示；若末表正文不足以腾出提示空间，连同该表标题与分隔符向前跨表回退重算，严守总长 <= 300,000
+  if (skippedTrailingSheet && !parsedSheets[parsedSheets.length - 1]!.truncated) {
+    parsedSheets[parsedSheets.length - 1]!.truncated = true;
+    while (parsedSheets.length > 0) {
+      const overflow = formatParsedSheets(parsedSheets).length - MAX_ATTACHMENT_EXTRACTED_CHARS;
+      if (overflow <= 0) break;
+
+      const last = parsedSheets[parsedSheets.length - 1]!;
+      const lines = last.text.split('\n');
+      let remaining = overflow;
+      while (lines.length > 2 && remaining > 0) {
+        const removed = lines.pop()!;
+        remaining -= removed.length + 1;
+      }
+      last.text = lines.join('\n');
+
+      const stillOver = formatParsedSheets(parsedSheets).length - MAX_ATTACHMENT_EXTRACTED_CHARS;
+      if (stillOver <= 0) break;
+
+      if (parsedSheets.length > 1) {
+        // 末表剩余正文连提示空间都腾不出来，移除该空/残表并由前一张表承接完整截断提示
+        parsedSheets.pop();
+        parsedSheets[parsedSheets.length - 1]!.truncated = true;
+      } else {
+        last.text = last.text.slice(0, Math.max(0, last.text.length - stillOver));
+        break;
+      }
+    }
+  }
+
+  return formatParsedSheets(parsedSheets);
 }
 
 export function extractCsvOrTsvText(buffer: Buffer, ext: '.csv' | '.tsv'): string {
   const { text } = decodeTextBuffer(buffer);
   const rows = parseDelimitedText(text, ext === '.tsv' ? '\t' : ',');
-  const { text: md, truncated } = rowsToMarkdownTable(rows, MAX_ATTACHMENT_EXTRACTED_CHARS);
+  const { text: md, truncated } = rowsToMarkdownTable(
+    rows,
+    MAX_ATTACHMENT_EXTRACTED_CHARS,
+    CSV_TRUNC_SUFFIX.length,
+  );
   if (!md) throw new Error('表格文件内容为空');
-  return truncated ? `${md}\n（表格内容较长，已自动截取前段供参考）` : md;
+  return truncated ? `${md}${CSV_TRUNC_SUFFIX}` : md;
 }
 
 /** 解析 PDF 文档文本 */

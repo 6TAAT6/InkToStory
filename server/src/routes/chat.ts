@@ -49,11 +49,14 @@ import {
   deleteImageAttachmentFile,
   estimateImageTokens,
   isLikelyImageUpload,
+  parseImageAttachmentVariant,
   readImageAttachmentFile,
+  readImageAttachmentVariant,
   sanitizeImageFileName,
   saveImageAttachmentFile,
   toAttachmentRefDTO,
   validateAndInspectImageAttachment,
+  warmImageAttachmentThumbInBackground,
 } from '../lib/image-attachment.js';
 import {
   assembleNovelContext,
@@ -799,6 +802,7 @@ export function createChatRoutes(
         width: inspected.width,
         height: inspected.height,
       });
+      warmImageAttachmentThumbInBackground(config.attachmentsDir, storedRelPath, inspected.mimeType);
       return c.json({ attachment: ref }, 201);
     }
 
@@ -857,14 +861,21 @@ export function createChatRoutes(
     if (!row || row.kind !== 'image' || !row.filePath) {
       return c.json({ error: '图片不存在或无访问权限' }, 404);
     }
-    const buf = readImageAttachmentFile(config.attachmentsDir, row.filePath);
-    if (!buf) {
+    const variant = parseImageAttachmentVariant(c.req.query('size'));
+    const img = await readImageAttachmentVariant(
+      config.attachmentsDir,
+      row.filePath,
+      row.mimeType || 'image/png',
+      variant,
+    );
+    if (!img) {
       return c.json({ error: '图片文件已失效或已被清理' }, 404);
     }
-    return new Response(new Uint8Array(buf), {
+    return new Response(new Uint8Array(img.bytes), {
       status: 200,
       headers: {
-        'Content-Type': row.mimeType || 'image/png',
+        'Content-Type': img.mime,
+        'Content-Length': String(img.bytes.length),
         'Cache-Control': 'private, no-store',
         'X-Content-Type-Options': 'nosniff',
         'Content-Security-Policy': "default-src 'none'",

@@ -8,7 +8,7 @@ import iconv from 'iconv-lite';
 import { describe, expect, it } from 'vitest';
 import * as XLSX from 'xlsx';
 import { buildWorkDocxBuffer, buildWorkTxt, writeSubmissionSnapshots, type ExportWorkInput } from './exporter.js';
-import { parseChatAttachment } from './file-parser.js';
+import { extractSpreadsheetText, parseChatAttachment } from './file-parser.js';
 import { decodeTextBuffer, parseImportDocument } from './importer.js';
 
 const work: ExportWorkInput = {
@@ -438,5 +438,342 @@ describe('多格式参考附件与作品导入适配', () => {
 
     // 6. 不支持的格式清晰报错
     await expect(parseChatAttachment('木马.exe', Buffer.from('MZ'))).rejects.toThrow('不支持该文件格式');
+  });
+
+  it('表格读取后访问层过滤全部三种保留表名、保留正常大小写变体、按有效表数加标题，且不再导出同步 ZIP 预算', async () => {
+    const protoKeysBefore = Object.getOwnPropertyNames(Object.prototype).sort();
+
+    // 1. 同时包含 __proto__ / constructor / prototype、大小写变体 Constructor 与正常表
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['毒1'], ['禁止读入_constructor']]), 'constructor');
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['毒2'], ['禁止读入_prototype']]), 'prototype');
+    // 通过构造底层 Sheets 映射与 SheetNames 模拟 __proto__ 表名进入工作簿
+    wb.SheetNames.push('__proto__');
+    Object.defineProperty(wb.Sheets, '__proto__', {
+      value: XLSX.utils.aoa_to_sheet([['毒3'], ['禁止读入_proto']]),
+      enumerable: true,
+      configurable: true,
+    });
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['变体'], ['大写变体可读']]), 'Constructor');
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['章节', '核心事件'], ['第一章', '寒渊初遇']]), '正常大纲');
+    const buf = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }) as Buffer;
+
+    const res = await parseChatAttachment('边界表格.xlsx', buf);
+    expect(res.text).toContain('寒渊初遇');
+    expect(res.text).toContain('大写变体可读');
+    expect(res.text).toContain('### 工作表：正常大纲');
+    expect(res.text).toContain('### 工作表：Constructor');
+    expect(res.text).not.toContain('禁止读入_constructor');
+    expect(res.text).not.toContain('禁止读入_prototype');
+    expect(res.text).not.toContain('禁止读入_proto');
+    expect(Object.getOwnPropertyNames(Object.prototype).sort()).toEqual(protoKeysBefore);
+
+    // 2. 全为危险保留表名时给出清晰的重命名提示
+    const wbOnlyBad = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wbOnlyBad, XLSX.utils.aoa_to_sheet([['A'], ['B']]), 'constructor');
+    XLSX.utils.book_append_sheet(wbOnlyBad, XLSX.utils.aoa_to_sheet([['C'], ['D']]), 'prototype');
+    const badOnlyBuf = XLSX.write(wbOnlyBad, { type: 'buffer', bookType: 'xlsx' }) as Buffer;
+    await expect(parseChatAttachment('全保留名.xlsx', badOnlyBuf)).rejects.toThrow('请重命名工作表后重试');
+
+    // 3. 一张有效表 + 一张空表时，只输出正文表格而不加多余单表标题
+    const wbOneValid = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wbOneValid, XLSX.utils.aoa_to_sheet([]), '空白表');
+    XLSX.utils.book_append_sheet(wbOneValid, XLSX.utils.aoa_to_sheet([['人物'], ['沈清歌']]), '唯一有效表');
+    const oneValidBuf = XLSX.write(wbOneValid, { type: 'buffer', bookType: 'xlsx' }) as Buffer;
+    const oneValidRes = await parseChatAttachment('单有效表.xlsx', oneValidBuf);
+    expect(oneValidRes.text).toContain('沈清歌');
+    expect(oneValidRes.text).not.toContain('### 工作表：');
+
+    // 4. 紧贴 30 万字符预算边界的多表解析：覆盖 2855、2856、2858 行与超长表头，绝不无提示漏表或越过 30 万上限
+    const makeNearCapBuf = (rowCount: number) => {
+      const wbNearCap = XLSX.utils.book_new();
+      const row100 = ['文'.repeat(100)];
+      const nearCapRows: string[][] = [['A']];
+      for (let i = 0; i < rowCount; i++) nearCapRows.push(row100);
+      XLSX.utils.book_append_sheet(wbNearCap, XLSX.utils.aoa_to_sheet(nearCapRows), '甲表');
+      XLSX.utils.book_append_sheet(wbNearCap, XLSX.utils.aoa_to_sheet([['条目'], ['尾表标记']]), '乙表');
+      return XLSX.write(wbNearCap, { type: 'buffer', bookType: 'xlsx' }) as Buffer;
+    };
+
+    const SHEET_TRUNC_NOTICE = '（表格行数较多，已自动截取前段核心内容供参考）';
+    for (const rows of [2855, 2856]) {
+      const res = await parseChatAttachment(`预算边界_${rows}.xlsx`, makeNearCapBuf(rows));
+      expect(res.text).toContain('### 工作表：甲表');
+      expect(res.text).toContain('### 工作表：乙表');
+      expect(res.text).toContain('尾表标记');
+      expect(res.text).not.toContain(SHEET_TRUNC_NOTICE);
+      expect(res.text.length).toBeLessThanOrEqual(300_000);
+    }
+
+    const res2858 = await parseChatAttachment('预算边界_2858.xlsx', makeNearCapBuf(2858));
+    expect(res2858.text).toContain(SHEET_TRUNC_NOTICE);
+    expect(res2858.text.length).toBeLessThanOrEqual(300_000);
+
+    // 紧贴 299,999 / 300,000 字符完整容纳边界（不得提前截断）以及三表超限跨表回退（不得超 300,000 或残留空表/重复提示）
+    const makeExactSingleBuf = (tailCount: number) => {
+      const wbExact = XLSX.utils.book_new();
+      const row100 = ['文'.repeat(100)];
+      const rows: string[][] = [['A']];
+      for (let i = 0; i < 2856; i++) rows.push(row100);
+      rows.push(['尾'.repeat(tailCount)]);
+      rows.push(['终']);
+      XLSX.utils.book_append_sheet(wbExact, XLSX.utils.aoa_to_sheet(rows), '单表');
+      return XLSX.write(wbExact, { type: 'buffer', bookType: 'xlsx' }) as Buffer;
+    };
+
+    for (const [tailCount, expectedLen] of [
+      [95, 299_999],
+      [96, 300_000],
+    ] as const) {
+      const bufExact = makeExactSingleBuf(tailCount);
+      const rawText = await extractSpreadsheetText(bufExact, '.xlsx');
+      const attRes = await parseChatAttachment(`完整容纳_${expectedLen}.xlsx`, bufExact);
+      expect(rawText.length).toBe(expectedLen);
+      expect(attRes.text.length).toBe(expectedLen);
+      expect(rawText).not.toContain(SHEET_TRUNC_NOTICE);
+      expect(attRes.text).not.toContain(SHEET_TRUNC_NOTICE);
+      expect(rawText.endsWith('| 终 |')).toBe(true);
+    }
+
+    const makeTwoOrThreeSheetBuf = (withThird: boolean) => {
+      const wbMulti = XLSX.utils.book_new();
+      const row100 = ['文'.repeat(100)];
+      const rows1: string[][] = [['A']];
+      for (let i = 0; i < 2856; i++) rows1.push(row100);
+      rows1.push(['尾'.repeat(65)]);
+      XLSX.utils.book_append_sheet(wbMulti, XLSX.utils.aoa_to_sheet(rows1), '甲表');
+      XLSX.utils.book_append_sheet(wbMulti, XLSX.utils.aoa_to_sheet([['乙']]), '乙表');
+      if (withThird) {
+        XLSX.utils.book_append_sheet(wbMulti, XLSX.utils.aoa_to_sheet([['丙']]), '丙表');
+      }
+      return XLSX.write(wbMulti, { type: 'buffer', bookType: 'xlsx' }) as Buffer;
+    };
+
+    const twoSheetBuf = makeTwoOrThreeSheetBuf(false);
+    const twoSheetRaw = await extractSpreadsheetText(twoSheetBuf, '.xlsx');
+    const twoSheetAtt = await parseChatAttachment('两表满额.xlsx', twoSheetBuf);
+    expect(twoSheetRaw.length).toBe(300_000);
+    expect(twoSheetAtt.text.length).toBe(300_000);
+    expect(twoSheetRaw).toContain('### 工作表：甲表');
+    expect(twoSheetRaw).toContain('### 工作表：乙表');
+    expect(twoSheetRaw).not.toContain(SHEET_TRUNC_NOTICE);
+
+    const threeSheetBuf = makeTwoOrThreeSheetBuf(true);
+    const threeSheetRaw = await extractSpreadsheetText(threeSheetBuf, '.xlsx');
+    const threeSheetAtt = await parseChatAttachment('三表超限回退.xlsx', threeSheetBuf);
+    for (const out of [threeSheetRaw, threeSheetAtt.text]) {
+      expect(out.length).toBeLessThanOrEqual(300_000);
+      expect(out.endsWith(SHEET_TRUNC_NOTICE)).toBe(true);
+      expect(out.split(SHEET_TRUNC_NOTICE).length - 1).toBe(1);
+      expect(out).not.toContain('### 工作表：乙表');
+      expect(out).not.toContain('### 工作表：丙表');
+    }
+
+    // 超长表头本身超过 30 万字符时（拆分为 15 列 × 25,000 字）也必须严格截断并附带提示，总长度不超过 300_000
+    const wbHugeHeader = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(
+      wbHugeHeader,
+      XLSX.utils.aoa_to_sheet([
+        Array.from({ length: 15 }, () => '标'.repeat(25_000)),
+        Array.from({ length: 15 }, () => '数据'),
+      ]),
+      '超长表头',
+    );
+    const hugeHeaderBuf = XLSX.write(wbHugeHeader, { type: 'buffer', bookType: 'xlsx' }) as Buffer;
+    const hugeHeaderRes = await parseChatAttachment('超长表头.xlsx', hugeHeaderBuf);
+    expect(hugeHeaderRes.text).toContain(SHEET_TRUNC_NOTICE);
+    expect(hugeHeaderRes.text.length).toBeLessThanOrEqual(300_000);
+
+    // 5. 守卫：禁止重新引入同步阻塞版 assertSafeZipBudget，统一使用异步流式 assertSafeZipBudgetAsync
+    const fileParserMod = (await import('./file-parser.js')) as Record<string, unknown>;
+    expect(fileParserMod.assertSafeZipBudget).toBeUndefined();
+    expect(typeof fileParserMod.assertSafeZipBudgetAsync).toBe('function');
+  });
+
+  it('守卫：表格日历日期（含内置 m/d/yy）在东八区、UTC 与美东均准确且普通长编号/小数绝不丢失精度', async () => {
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    const os = await import('node:os');
+    const { spawnSync } = await import('node:child_process');
+
+    const wb = XLSX.utils.book_new();
+    const ws: XLSX.WorkSheet = {
+      '!ref': 'A1:B6',
+      A1: { t: 's', v: '项目' },
+      B1: { t: 's', v: '数值' },
+      A2: { t: 's', v: '元旦_标准' },
+      B2: { t: 'n', v: 45292, z: 'yyyy-mm-dd' },
+      A3: { t: 's', v: '元旦_内置' },
+      B3: { t: 'n', v: 45292, z: 'm/d/yy' },
+      A4: { t: 's', v: '闰日' },
+      B4: { t: 'n', v: 45351, z: 'yyyy-mm-dd' },
+      A5: { t: 's', v: '长编号' },
+      B5: { t: 'n', v: 12345678901234 },
+      A6: { t: 's', v: '精确小数' },
+      B6: { t: 'n', v: 7.67, z: '0' },
+    };
+    XLSX.utils.book_append_sheet(wb, ws, '时间线与数值');
+    const xlsxBuf = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }) as Buffer;
+    const xlsBuf = XLSX.write(wb, { type: 'buffer', bookType: 'biff8' }) as Buffer;
+
+    // 进程内直接验证 XLSX 与 XLS
+    const resXlsx = await parseChatAttachment('时间线.xlsx', xlsxBuf);
+    const resXls = await parseChatAttachment('时间线.xls', xlsBuf);
+    for (const text of [resXlsx.text, resXls.text]) {
+      expect(text).toContain('元旦_标准 | 2024-01-01');
+      expect(text).toContain('元旦_内置 | 2024-01-01');
+      expect(text).toContain('闰日 | 2024-02-29');
+      expect(text).toContain('长编号 | 12345678901234');
+      expect(text).toContain('精确小数 | 7.67');
+      expect(text).not.toContain('2023-12-31');
+      expect(text).not.toContain('1.23457E+13');
+      expect(text).not.toContain('1/1/24');
+    }
+    expect(resXls.text).toBe(resXlsx.text);
+
+    // 跨时区子进程一致性校验：使用原生 Node ESM 验证（覆盖 xlsx 默认导出在原生 Node ESM 下 SSF 可用性）
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'luobi-tz-date-'));
+    try {
+      const sampleXlsx = path.join(tmpDir, 'timeline.xlsx');
+      const sampleXls = path.join(tmpDir, 'timeline.xls');
+      fs.writeFileSync(sampleXlsx, xlsxBuf);
+      fs.writeFileSync(sampleXls, xlsBuf);
+
+      // 始终用原生 Node ESM 验证默认导出上的 XLSX.SSF 可用（防止改回命名空间 import * as XLSX 导致原生 Node 下 SSF 缺失）
+      const ssfCheck = spawnSync(
+        process.execPath,
+        [
+          '--input-type=module',
+          '-e',
+          'import x from "xlsx"; if (typeof x.SSF?.is_date !== "function" || typeof x.SSF?.parse_date_code !== "function") process.exit(2);',
+        ],
+        { cwd: process.cwd(), encoding: 'utf8' },
+      );
+      expect(ssfCheck.status, `原生 Node ESM 下 xlsx 默认导出缺少 SSF: ${ssfCheck.stderr}`).toBe(0);
+
+      const distParserPath = path.join(process.cwd(), 'dist/lib/file-parser.js');
+      const useCompiledDist = fs.existsSync(distParserPath);
+      const outputs: string[] = [];
+      const tsxBin = path.join(process.cwd(), 'node_modules/.bin/tsx');
+      const script = useCompiledDist
+        ? `
+          import fs from 'node:fs';
+          import { parseChatAttachment } from './dist/lib/file-parser.js';
+          const r1 = await parseChatAttachment('timeline.xlsx', fs.readFileSync(process.argv[1]));
+          const r2 = await parseChatAttachment('timeline.xls', fs.readFileSync(process.argv[2]));
+          if (r1.text !== r2.text) {
+            console.error('XLS 与 XLSX 输出不一致');
+            process.exit(3);
+          }
+          process.stdout.write(r1.text);
+        `
+        : `
+          import fs from 'node:fs';
+          import { parseChatAttachment } from './src/lib/file-parser.ts';
+          (async () => {
+            const r1 = await parseChatAttachment('timeline.xlsx', fs.readFileSync(process.argv[1]));
+            const r2 = await parseChatAttachment('timeline.xls', fs.readFileSync(process.argv[2]));
+            if (r1.text !== r2.text) process.exit(3);
+            process.stdout.write(r1.text);
+          })();
+        `;
+      for (const tz of ['Asia/Shanghai', 'UTC', 'America/New_York']) {
+        const run = useCompiledDist
+          ? spawnSync(process.execPath, ['--input-type=module', '-e', script, sampleXlsx, sampleXls], {
+              cwd: process.cwd(),
+              env: { ...process.env, TZ: tz },
+              encoding: 'utf8',
+            })
+          : spawnSync(tsxBin, ['-e', script, sampleXlsx, sampleXls], {
+              cwd: process.cwd(),
+              env: { ...process.env, TZ: tz },
+              encoding: 'utf8',
+            });
+        expect(run.status, `TZ=${tz} 子进程失败: ${run.stderr}`).toBe(0);
+        expect(run.stdout).toContain('元旦_标准 | 2024-01-01');
+        expect(run.stdout).toContain('元旦_内置 | 2024-01-01');
+        expect(run.stdout).toContain('闰日 | 2024-02-29');
+        expect(run.stdout).toContain('长编号 | 12345678901234');
+        expect(run.stdout).toContain('精确小数 | 7.67');
+        expect(run.stdout).not.toContain('2023-12-31');
+        expect(run.stdout).not.toContain('45292');
+        expect(run.stdout).not.toContain('45351');
+        outputs.push(run.stdout);
+      }
+      expect(outputs[0]).toBe(outputs[1]);
+      expect(outputs[1]).toBe(outputs[2]);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('守卫：根 package.json 与启停/部署脚本的 Node.js 最低版本门槛不低于 @hono/node-server 要求（>=22.12.0）', async () => {
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    const os = await import('node:os');
+    const { spawnSync } = await import('node:child_process');
+    const repoRoot = path.resolve(process.cwd(), '..');
+
+    const parseMinSemver = (range: string): [number, number, number] => {
+      const m = /(\d+)\.(\d+)(?:\.(\d+))?/.exec(range);
+      if (!m) throw new Error(`无法解析 Node.js 版本范围：${range}`);
+      return [Number(m[1]), Number(m[2]), Number(m[3] ?? 0)];
+    };
+    const cmpSemver = (a: [number, number, number], b: [number, number, number]): number => {
+      if (a[0] !== b[0]) return a[0] - b[0];
+      if (a[1] !== b[1]) return a[1] - b[1];
+      return a[2] - b[2];
+    };
+
+    const rootPkg = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8')) as {
+      engines?: { node?: string };
+    };
+    const honoNodePkg = JSON.parse(
+      fs.readFileSync(path.join(process.cwd(), 'node_modules/@hono/node-server/package.json'), 'utf8'),
+    ) as { engines?: { node?: string } };
+    expect(rootPkg.engines?.node, '请在根目录 package.json 中声明 engines.node').toBeTruthy();
+    expect(honoNodePkg.engines?.node).toBeTruthy();
+    expect(
+      cmpSemver(parseMinSemver(rootPkg.engines!.node!), parseMinSemver(honoNodePkg.engines!.node!)),
+      `根 package.json engines.node (${rootPkg.engines?.node}) 低于 @hono/node-server 要求 (${honoNodePkg.engines?.node})，请同步上调 package.json、README.md、scripts/start.sh 与 scripts/deploy-linux.sh`,
+    ).toBeGreaterThanOrEqual(0);
+
+    // 真实运行 scripts/start.sh 与 scripts/deploy-linux.sh 的版本检查逻辑：22.11 拒绝，22.12 与 24 放行
+    const extractVersionCheckSnippet = (scriptFile: string) => {
+      const lines = fs.readFileSync(path.join(repoRoot, scriptFile), 'utf8').split(/\r?\n/);
+      const startIdx = lines.findIndex((l) => l.startsWith('NODE_RAW='));
+      const endIdx = lines.findIndex((l, idx) => idx > startIdx && l.trim() === 'fi');
+      expect(startIdx, `${scriptFile} 缺少 NODE_RAW 版本检查段`).toBeGreaterThan(-1);
+      expect(endIdx, `${scriptFile} 版本检查段缺少 fi`).toBeGreaterThan(startIdx);
+      return ['set -euo pipefail', ...lines.slice(startIdx, endIdx + 1), 'echo VERSION_CHECK_PASSED'].join('\n');
+    };
+
+    const tmpBinDir = fs.mkdtempSync(path.join(os.tmpdir(), 'luobi-node-ver-guard-'));
+    try {
+      const fakeNodePath = path.join(tmpBinDir, 'node');
+      for (const scriptFile of ['scripts/start.sh', 'scripts/deploy-linux.sh']) {
+        const snippet = extractVersionCheckSnippet(scriptFile);
+        for (const [ver, shouldPass] of [
+          ['v22.11.0', false],
+          ['v22.12.0', true],
+          ['v24.0.0', true],
+        ] as const) {
+          fs.writeFileSync(fakeNodePath, `#!/usr/bin/env bash\necho "${ver}"\n`, { mode: 0o755 });
+          const r = spawnSync('bash', ['-c', snippet], {
+            env: { ...process.env, PATH: `${tmpBinDir}:${process.env.PATH || ''}` },
+            encoding: 'utf8',
+          });
+          if (shouldPass) {
+            expect(r.status, `${scriptFile} 应放行 ${ver}，实际 stderr=${r.stderr}`).toBe(0);
+            expect(r.stdout).toContain('VERSION_CHECK_PASSED');
+          } else {
+            expect(r.status, `${scriptFile} 应拒绝 ${ver}`).toBe(1);
+            expect(r.stderr).toContain('>= 22.12.0');
+          }
+        }
+      }
+    } finally {
+      fs.rmSync(tmpBinDir, { recursive: true, force: true });
+    }
   });
 });

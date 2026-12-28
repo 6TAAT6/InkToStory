@@ -486,7 +486,7 @@ export function FreeChatView({
         const [modelsRes, statusRes, sessRes] = await Promise.all([
           apiFetch<{ models: PublicModelDTO[] }>('/api/models', { signal: controller.signal }),
           getFreeWebSearchStatus(controller.signal).catch(() => null),
-          listFreeChatSessions(controller.signal),
+          listFreeChatSessions(controller.signal, { includeLatestMessages: true }),
         ]);
         if (!mountedRef.current || controller.signal.aborted) {
           return;
@@ -495,7 +495,20 @@ export function FreeChatView({
         setModels(modelsRes.models);
         modelsRef.current = modelsRes.models;
         setWebSearchStatus(statusRes);
-        setSessions(sessRes.sessions);
+        if (sessionEpochRef.current === initEpoch) {
+          setSessions(sessRes.sessions);
+        } else {
+          // 初始化期间用户已新建或切换会话：按 ID 合并列表，绝不挤掉本地刚创建的会话
+          setSessions((prev) => {
+            if (prev.length === 0) return sessRes.sessions;
+            const existingIds = new Set(prev.map((s) => s.id));
+            const merged = [...prev];
+            for (const s of sessRes.sessions) {
+              if (!existingIds.has(s.id)) merged.push(s);
+            }
+            return merged;
+          });
+        }
         // 基础数据就绪即结束初始化态，后续会话消息加载交由 loadingMsgs 独立管理
         setLoadingInit(false);
 
@@ -507,7 +520,12 @@ export function FreeChatView({
           activeSessionIdRef.current = first.id;
           setActiveSessionId(first.id);
           applySessionSettings(first, modelsRes.models);
-          await loadMessagesForEpoch(first.id, initEpoch);
+          if (sessRes.latestSessionId === first.id && Array.isArray(sessRes.latestMessages)) {
+            setMessages(sessRes.latestMessages);
+            setLoadingMsgs(false);
+          } else {
+            await loadMessagesForEpoch(first.id, initEpoch);
+          }
         } else {
           activeSessionIdRef.current = null;
           setActiveSessionId(null);

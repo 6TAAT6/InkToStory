@@ -87,13 +87,21 @@ export function CoverModal({
           </button>
         </div>
 
-        {/* 主画布 */}
+        {/* 主画布：以已缓存的 thumb 缩略图作 0ms 渐进底图，叠加高优先加载的 preview 预览图 */}
         <div className="p-5 flex flex-col items-center gap-3">
-          <div className="w-full max-w-[340px] aspect-[3/4] rounded-xl overflow-hidden border border-line bg-surface shadow-card relative flex items-center justify-center">
+          <div
+            className="w-full max-w-[340px] aspect-[3/4] rounded-xl overflow-hidden border border-line bg-surface bg-cover bg-center shadow-card relative flex items-center justify-center"
+            style={
+              coverUrl && isSafeCoverApiPath(coverUrl)
+                ? { backgroundImage: `url("${withCoverVariant(coverUrl, 'thumb')}")` }
+                : undefined
+            }
+          >
             {coverUrl && isSafeCoverApiPath(coverUrl) ? (
               <img
                 src={withCoverVariant(coverUrl, 'preview')}
                 alt={`《${workTitle}》作品封面`}
+                fetchPriority="high"
                 decoding="async"
                 className={`w-full h-full object-cover transition duration-300 ${
                   isBusy ? 'opacity-35 scale-[1.01]' : ''

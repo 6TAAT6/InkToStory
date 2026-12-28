@@ -1,6 +1,7 @@
 import React from 'react';
 import { AlertTriangle, Check, Copy, Download, RefreshCw } from 'lucide-react';
 import { getVerifiedAuthUserId } from '../stores/auth';
+import { resetFailedLazyComponents } from '../stores/version';
 
 export interface FallbackDraftSnapshot {
   title?: string;
@@ -105,6 +106,7 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
 
   componentDidUpdate(prevProps: ErrorBoundaryProps): void {
     if (this.state.hasError && prevProps.resetKey !== this.props.resetKey) {
+      resetFailedLazyComponents();
       this.setState({ hasError: false, error: null, copied: false, exportTip: '' });
     }
   }
@@ -123,6 +125,7 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
   }
 
   private handleRetry = (): void => {
+    resetFailedLazyComponents();
     this.setState({ hasError: false, error: null, copied: false, exportTip: '' });
     this.props.onReset?.();
   };

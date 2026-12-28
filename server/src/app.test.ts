@@ -2417,4 +2417,282 @@ describe('落笔成章端到端接口与安全守卫测试', () => {
       await new Promise<void>((resolve) => relayServer.close(() => resolve()));
     }
   });
+
+  it('Zod 4 局部更新守卫：人物、世界观设定与后台模型 PATCH 仅改提交字段，不重置未提交字段，同时允许显式传空数组/空串/false/0', async () => {
+    const adminCookie = await loginAs('admin', TEST_ADMIN_PWD);
+
+    // 1. 创建作品、人物和世界观设定
+    const workRes = await instance!.app.request('/api/works', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+      body: JSON.stringify({
+        title: '局部更新守卫测试书',
+        workType: 'long',
+        pov: 'third_person',
+        audience: 'all',
+      }),
+    });
+    expect(workRes.status).toBe(201);
+    const { workId } = (await workRes.json()) as { workId: string };
+
+    const charCreateRes = await instance!.app.request(`/api/works/${workId}/characters`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+      body: JSON.stringify({
+        name: '萧无咎',
+        aliases: ['无咎公子'],
+        roleType: '反派',
+        profileText: '初版小传',
+        currentStateText: '失踪',
+      }),
+    });
+    expect(charCreateRes.status).toBe(201);
+    const createdChar = (
+      (await charCreateRes.json()) as {
+        character: { id: string; updatedAt: string };
+      }
+    ).character;
+
+    // 仅改小传，重读作品后所有未提交字段（aliases / roleType / currentStateText / name）必须原样保留
+    const charPatch1 = await instance!.app.request(
+      `/api/works/${workId}/characters/${createdChar.id}`,
+      {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+        body: JSON.stringify({
+          profileText: '修订后小传',
+          expectedUpdatedAt: createdChar.updatedAt,
+        }),
+      },
+    );
+    expect(charPatch1.status).toBe(200);
+    const readWork = async () =>
+      (
+        (await (
+          await instance!.app.request(`/api/works/${workId}`, {
+            headers: { Cookie: adminCookie },
+          })
+        ).json()) as {
+          work: {
+            characters: Array<{
+              id: string;
+              name: string;
+              aliases: string[];
+              roleType: string;
+              profileText: string;
+              currentStateText: string;
+              updatedAt: string;
+            }>;
+            worldSettings: Array<{
+              id: string;
+              category: string;
+              title: string;
+              contentText: string;
+              updatedAt: string;
+            }>;
+          };
+        }
+      ).work;
+
+    const afterCharPatch1 = (await readWork()).characters.find((c) => c.id === createdChar.id)!;
+    expect(afterCharPatch1.name).toBe('萧无咎');
+    expect(afterCharPatch1.aliases).toEqual(['无咎公子']);
+    expect(afterCharPatch1.roleType).toBe('反派');
+    expect(afterCharPatch1.profileText).toBe('修订后小传');
+    expect(afterCharPatch1.currentStateText).toBe('失踪');
+
+    // 显式传空数组和空串时，必须按请求清空
+    const charPatch2 = await instance!.app.request(
+      `/api/works/${workId}/characters/${createdChar.id}`,
+      {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+        body: JSON.stringify({
+          aliases: [],
+          currentStateText: '',
+          expectedUpdatedAt: afterCharPatch1.updatedAt,
+        }),
+      },
+    );
+    expect(charPatch2.status).toBe(200);
+    const afterCharPatch2 = (await readWork()).characters.find((c) => c.id === createdChar.id)!;
+    expect(afterCharPatch2.aliases).toEqual([]);
+    expect(afterCharPatch2.currentStateText).toBe('');
+    expect(afterCharPatch2.roleType).toBe('反派');
+    expect(afterCharPatch2.profileText).toBe('修订后小传');
+
+    // 2. 世界观设定局部更新
+    const settingCreateRes = await instance!.app.request(`/api/works/${workId}/world-settings`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+      body: JSON.stringify({
+        category: '地理',
+        title: '苍梧海',
+        contentText: '终年浓雾封锁的东海禁域',
+      }),
+    });
+    expect(settingCreateRes.status).toBe(201);
+    const createdSetting = (
+      (await settingCreateRes.json()) as {
+        worldSetting: { id: string; updatedAt: string };
+      }
+    ).worldSetting;
+
+    const settingPatch1 = await instance!.app.request(
+      `/api/works/${workId}/world-settings/${createdSetting.id}`,
+      {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+        body: JSON.stringify({
+          title: '苍梧秘海',
+          expectedUpdatedAt: createdSetting.updatedAt,
+        }),
+      },
+    );
+    expect(settingPatch1.status).toBe(200);
+    const afterSettingPatch1 = (await readWork()).worldSettings.find(
+      (s) => s.id === createdSetting.id,
+    )!;
+    expect(afterSettingPatch1.category).toBe('地理');
+    expect(afterSettingPatch1.title).toBe('苍梧秘海');
+    expect(afterSettingPatch1.contentText).toBe('终年浓雾封锁的东海禁域');
+
+    const settingPatch2 = await instance!.app.request(
+      `/api/works/${workId}/world-settings/${createdSetting.id}`,
+      {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+        body: JSON.stringify({
+          contentText: '',
+          expectedUpdatedAt: afterSettingPatch1.updatedAt,
+        }),
+      },
+    );
+    expect(settingPatch2.status).toBe(200);
+    const afterSettingPatch2 = (await readWork()).worldSettings.find(
+      (s) => s.id === createdSetting.id,
+    )!;
+    expect(afterSettingPatch2.category).toBe('地理');
+    expect(afterSettingPatch2.title).toBe('苍梧秘海');
+    expect(afterSettingPatch2.contentText).toBe('');
+
+    // 3. 后台模型配置局部更新
+    const providerRes = await instance!.app.request('/api/admin/providers', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+      body: JSON.stringify({
+        name: '局部更新模型网关',
+        protocol: 'openai_compatible',
+        baseUrl: 'https://example.invalid/v1',
+        apiKey: 'sk-patch-guard',
+        enabled: true,
+      }),
+    });
+    expect(providerRes.status).toBe(201);
+    const { provider } = (await providerRes.json()) as { provider: { id: string } };
+
+    const modelCreateRes = await instance!.app.request('/api/admin/models', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+      body: JSON.stringify({
+        providerId: provider.id,
+        modelId: 'guard-model-v1',
+        displayName: '初始模型名',
+        contextLimit: 65536,
+        maxOutputTokens: 16384,
+        supportsReasoning: true,
+        reasoningFormat: 'think_tag',
+        supportsTemperature: false,
+        maxTemperature: 1.2,
+        isDefaultChat: false,
+        isDefaultMemory: false,
+        enabled: false,
+        sortOrder: 7,
+      }),
+    });
+    expect(modelCreateRes.status).toBe(201);
+    const { model: createdModel } = (await modelCreateRes.json()) as { model: { id: string } };
+
+    // 仅改 displayName，停用状态、上下文、输出上限、推理、温度与排序必须全部保留
+    const modelPatch1 = await instance!.app.request(`/api/admin/models/${createdModel.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+      body: JSON.stringify({ displayName: '改名后的模型' }),
+    });
+    expect(modelPatch1.status).toBe(200);
+    const { model: afterModelPatch1 } = (await modelPatch1.json()) as {
+      model: {
+        displayName: string;
+        contextLimit: number;
+        maxOutputTokens: number;
+        supportsReasoning: boolean;
+        reasoningFormat: string;
+        supportsTemperature: boolean;
+        maxTemperature: number;
+        isDefaultChat: boolean;
+        isDefaultMemory: boolean;
+        enabled: boolean;
+        sortOrder: number;
+      };
+    };
+    expect(afterModelPatch1.displayName).toBe('改名后的模型');
+    expect(afterModelPatch1.contextLimit).toBe(65536);
+    expect(afterModelPatch1.maxOutputTokens).toBe(16384);
+    expect(afterModelPatch1.supportsReasoning).toBe(true);
+    expect(afterModelPatch1.reasoningFormat).toBe('think_tag');
+    expect(afterModelPatch1.supportsTemperature).toBe(false);
+    expect(afterModelPatch1.maxTemperature).toBe(1.2);
+    expect(afterModelPatch1.isDefaultChat).toBe(false);
+    expect(afterModelPatch1.isDefaultMemory).toBe(false);
+    expect(afterModelPatch1.enabled).toBe(false);
+    expect(afterModelPatch1.sortOrder).toBe(7);
+
+    // 显式传 false / 0 必须如实生效且不重置其他字段
+    const modelPatch2 = await instance!.app.request(`/api/admin/models/${createdModel.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+      body: JSON.stringify({
+        supportsReasoning: false,
+        maxTemperature: 0,
+        sortOrder: 0,
+      }),
+    });
+    expect(modelPatch2.status).toBe(200);
+    const { model: afterModelPatch2 } = (await modelPatch2.json()) as {
+      model: {
+        supportsReasoning: boolean;
+        supportsTemperature: boolean;
+        maxTemperature: number;
+        enabled: boolean;
+        sortOrder: number;
+        contextLimit: number;
+      };
+    };
+    expect(afterModelPatch2.supportsReasoning).toBe(false);
+    expect(afterModelPatch2.supportsTemperature).toBe(false);
+    expect(afterModelPatch2.maxTemperature).toBe(0);
+    expect(afterModelPatch2.sortOrder).toBe(0);
+    expect(afterModelPatch2.enabled).toBe(false);
+    expect(afterModelPatch2.contextLimit).toBe(65536);
+
+    // 4. GET /api/works/:workId?includeInitialChapter=1 捎带的 initialChapter 与独立章节接口 DTO 完全一致
+    const workWithInitRes = await instance!.app.request(
+      `/api/works/${workId}?includeInitialChapter=1`,
+      { headers: { Cookie: adminCookie } },
+    );
+    expect(workWithInitRes.status).toBe(200);
+    const workWithInit = (await workWithInitRes.json()) as {
+      work: { chapters: Array<{ id: string }> };
+      initialChapter: Record<string, unknown> | null;
+    };
+    expect(workWithInit.initialChapter).toBeTruthy();
+    const firstChapterId = workWithInit.work.chapters[0]!.id;
+    const directChRes = await instance!.app.request(
+      `/api/works/${workId}/chapters/${firstChapterId}`,
+      { headers: { Cookie: adminCookie } },
+    );
+    expect(directChRes.status).toBe(200);
+    const directCh = ((await directChRes.json()) as { chapter: Record<string, unknown> }).chapter;
+    expect(workWithInit.initialChapter).toEqual(directCh);
+  });
 });

@@ -16,6 +16,12 @@ import type {
   WorkCoverStatusDTO,
   WorkExportRequestDTO,
 } from '@luobi/shared';
+import {
+  getViewCacheToken,
+  invalidateAuthSession,
+  isViewCacheTokenValid,
+  type ViewCacheSessionToken,
+} from './view-cache';
 
 export class ApiError extends Error {
   status: number;
@@ -91,6 +97,44 @@ export function subscribeServerBuildId(listener: ServerBuildListener): () => voi
   };
 }
 
+type UnauthorizedListener = (info: { path: string; token: ViewCacheSessionToken }) => void;
+const unauthorizedListeners = new Set<UnauthorizedListener>();
+
+/** 订阅受保护业务接口返回 401 时的统一会话失效通知 */
+export function subscribeUnauthorized(listener: UnauthorizedListener): () => void {
+  unauthorizedListeners.add(listener);
+  return () => {
+    unauthorizedListeners.delete(listener);
+  };
+}
+
+function isAuthActionPath(path: string): boolean {
+  const pathname = path.split('?')[0] || path;
+  return (
+    pathname === '/api/auth/login' ||
+    pathname === '/api/auth/logout' ||
+    pathname === '/api/auth/change-password'
+  );
+}
+
+function notifyUnauthorizedIfCurrentSession(
+  path: string,
+  reqToken: ViewCacheSessionToken | null,
+): void {
+  if (isAuthActionPath(path)) return;
+  // 仅当请求发起时绑定了有效会话且当前会话仍为该会话时触发，排除未登录探测与早先会话迟到的 401
+  if (!reqToken || !isViewCacheTokenValid(reqToken)) return;
+  // 先立即作废缓存与会话令牌，确保同步切页也不会再读到旧缓存
+  invalidateAuthSession();
+  for (const fn of unauthorizedListeners) {
+    try {
+      fn({ path, token: reqToken });
+    } catch {
+      // 忽略监听异常，保持原始 401 ApiError 抛出
+    }
+  }
+}
+
 function notifyServerBuildHeader(resp: Response): void {
   const buildId = resp.headers.get('X-App-Build-Id')?.trim();
   if (!buildId) return;
@@ -107,6 +151,7 @@ export async function apiFetch<T>(
   path: string,
   options: RequestInit = {},
 ): Promise<T> {
+  const reqToken = getViewCacheToken();
   const headers = new Headers(options.headers || {});
   if (!(options.body instanceof FormData) && options.body && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
@@ -118,6 +163,10 @@ export async function apiFetch<T>(
     credentials: 'include',
   });
   notifyServerBuildHeader(resp);
+  // 收到 401 响应头立即按发起时会话令牌作废缓存并通知认证层，防止响应体延迟或读取中断时仍可读旧缓存
+  if (resp.status === 401) {
+    notifyUnauthorizedIfCurrentSession(path, reqToken);
+  }
 
   const text = await resp.text();
   let data: Record<string, unknown> | null = null;
@@ -260,6 +309,7 @@ async function streamSsePost(
       return { receivedDone: false, saved: false, aborted: true, hadError: false };
     }
     try {
+      const reqToken = getViewCacheToken();
       const candidate = await fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -272,6 +322,10 @@ async function streamSsePost(
         notifyServerBuildHeader(candidate);
         resp = candidate;
         break;
+      }
+
+      if (candidate.status === 401) {
+        notifyUnauthorizedIfCurrentSession(url, reqToken);
       }
 
       if (RETRYABLE_CLIENT_HTTP.has(candidate.status) && attempt < maxRetries) {
@@ -478,6 +532,7 @@ export async function streamXiaobaoRun(
       return { receivedDone: false, saved: false, aborted: true, hadError: false };
     }
     try {
+      const reqToken = getViewCacheToken();
       const resp = await fetch(url, {
         method: 'GET',
         credentials: 'include',
@@ -485,6 +540,9 @@ export async function streamXiaobaoRun(
       });
 
       if (!resp.ok) {
+        if (resp.status === 401) {
+          notifyUnauthorizedIfCurrentSession(url, reqToken);
+        }
         if (RETRYABLE_CLIENT_HTTP.has(resp.status) && attempt < CLIENT_STREAM_MAX_RETRIES) {
           const delayMs = CLIENT_STREAM_RETRY_DELAYS_MS[attempt] ?? 3500;
           onEvent({
@@ -746,7 +804,9 @@ export async function downloadWorkExport(
   payload: WorkExportRequestDTO,
   fallbackBaseName = '作品导出',
 ): Promise<{ fileName: string; byteSize: number }> {
-  const resp = await fetch(`/api/works/${encodeURIComponent(workId)}/export`, {
+  const exportPath = `/api/works/${encodeURIComponent(workId)}/export`;
+  const reqToken = getViewCacheToken();
+  const resp = await fetch(exportPath, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     credentials: 'include',
@@ -754,6 +814,9 @@ export async function downloadWorkExport(
   });
   notifyServerBuildHeader(resp);
   if (!resp.ok) {
+    if (resp.status === 401) {
+      notifyUnauthorizedIfCurrentSession(exportPath, reqToken);
+    }
     let message = `导出失败（HTTP ${resp.status}）`;
     try {
       const errData = (await resp.json()) as { error?: string };
@@ -801,8 +864,18 @@ export function getFreeWebSearchStatus(signal?: AbortSignal): Promise<WebSearchS
 
 export function listFreeChatSessions(
   signal?: AbortSignal,
-): Promise<{ sessions: FreeChatSessionDTO[] }> {
-  return apiFetch<{ sessions: FreeChatSessionDTO[] }>('/api/chat/free/sessions', { signal });
+  options?: { includeLatestMessages?: boolean },
+): Promise<{
+  sessions: FreeChatSessionDTO[];
+  latestSessionId?: string;
+  latestMessages?: FreeChatMessageDTO[];
+}> {
+  const qs = options?.includeLatestMessages ? '?includeLatestMessages=1' : '';
+  return apiFetch<{
+    sessions: FreeChatSessionDTO[];
+    latestSessionId?: string;
+    latestMessages?: FreeChatMessageDTO[];
+  }>(`/api/chat/free/sessions${qs}`, { signal });
 }
 
 export function createFreeChatSession(payload: {

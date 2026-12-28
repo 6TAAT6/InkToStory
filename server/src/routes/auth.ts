@@ -1,10 +1,11 @@
 import { Hono, type Context } from 'hono';
 import type Database from 'better-sqlite3';
-import { eq } from 'drizzle-orm';
+import { desc, eq } from 'drizzle-orm';
 import { z } from 'zod';
 import { isTrustedGatewayRequest, type AppConfig } from '../config.js';
 import type { AppDb } from '../db/index.js';
-import { sessions, users } from '../db/schema.js';
+import { sessions, users, works } from '../db/schema.js';
+import { warmCoverVariantsInBackground } from '../lib/cover-gen.js';
 import {
   KdfConcurrencyLimitError,
   hashPasswordAsync,
@@ -206,6 +207,26 @@ export function createAuthRoutes(
       config.trustProxy,
       Boolean(config.trustGatewayHeaders),
     );
+    // 登录响应发回后在下一事件循环非阻塞预热该作者首屏前 12 部作品的 WebP 缩略图，避免拖慢登录响应同时抢跑封面请求 RTT
+    try {
+      const coverRows = db
+        .select({ coverImageFile: works.coverImageFile })
+        .from(works)
+        .where(eq(works.ownerId, issueResult.user.id))
+        .orderBy(desc(works.updatedAt))
+        .limit(12)
+        .all();
+      const coverFiles = coverRows
+        .map((r) => r.coverImageFile)
+        .filter((f): f is string => Boolean(f));
+      if (coverFiles.length > 0) {
+        setImmediate(() => {
+          warmCoverVariantsInBackground(config.coversDir, coverFiles, ['thumb']);
+        });
+      }
+    } catch {
+      // 预热异常绝不影响正常登录
+    }
     return c.json({ user: toUserDTO(issueResult.user) });
   });
 

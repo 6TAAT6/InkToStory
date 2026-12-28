@@ -8,25 +8,53 @@ import { UpdateNoticeBar } from './components/UpdateNoticeBar';
 import { LoginPage } from './pages/LoginPage';
 import { WorksPage } from './pages/WorksPage';
 
-// 非首屏重型路由按需懒加载（显式映射命名导出 + 1 次重试），确保登录/书架首屏零 Tiptap 负载
-const WorkspacePage = lazyWithRetry(() =>
-  import('./pages/WorkspacePage').then((m) => ({ default: m.WorkspacePage })),
-);
-const FreeChatPage = lazyWithRetry(() =>
-  import('./pages/FreeChatPage').then((m) => ({ default: m.FreeChatPage })),
-);
-const SkillsPage = lazyWithRetry(() =>
-  import('./pages/SkillsPage').then((m) => ({ default: m.SkillsPage })),
-);
-const TrendsPage = lazyWithRetry(() =>
-  import('./pages/TrendsPage').then((m) => ({ default: m.TrendsPage })),
-);
-const SubmissionsPage = lazyWithRetry(() =>
-  import('./pages/SubmissionsPage').then((m) => ({ default: m.SubmissionsPage })),
-);
-const AdminPage = lazyWithRetry(() =>
-  import('./pages/AdminPage').then((m) => ({ default: m.AdminPage })),
-);
+// 非首屏重型路由按需懒加载（显式映射命名导出 + 1 次重试 + 登录后空闲与悬停预加载，保证点击切页零分包等待）
+const loadWorkspaceModule = () =>
+  import('./pages/WorkspacePage').then((m) => ({ default: m.WorkspacePage }));
+const loadFreeChatModule = () =>
+  import('./pages/FreeChatPage').then((m) => ({ default: m.FreeChatPage }));
+const loadSkillsModule = () =>
+  import('./pages/SkillsPage').then((m) => ({ default: m.SkillsPage }));
+const loadTrendsModule = () =>
+  import('./pages/TrendsPage').then((m) => ({ default: m.TrendsPage }));
+const loadSubmissionsModule = () =>
+  import('./pages/SubmissionsPage').then((m) => ({ default: m.SubmissionsPage }));
+const loadAdminModule = () =>
+  import('./pages/AdminPage').then((m) => ({ default: m.AdminPage }));
+
+const WorkspacePage = lazyWithRetry(loadWorkspaceModule);
+const FreeChatPage = lazyWithRetry(loadFreeChatModule);
+const SkillsPage = lazyWithRetry(loadSkillsModule);
+const TrendsPage = lazyWithRetry(loadTrendsModule);
+const SubmissionsPage = lazyWithRetry(loadSubmissionsModule);
+const AdminPage = lazyWithRetry(loadAdminModule);
+
+const preloadedSections = new Set<string>();
+export function preloadWorkspaceChunk(): void {
+  if (preloadedSections.has('workspace')) return;
+  preloadedSections.add('workspace');
+  void WorkspacePage.preload().catch(() => {
+    preloadedSections.delete('workspace');
+  });
+}
+
+function preloadSectionChunk(section: NavSection): void {
+  if (section === 'works' || preloadedSections.has(section)) return;
+  preloadedSections.add(section);
+  const target =
+    section === 'chat'
+      ? FreeChatPage
+      : section === 'skills'
+        ? SkillsPage
+        : section === 'trends'
+          ? TrendsPage
+          : section === 'submissions'
+            ? SubmissionsPage
+            : AdminPage;
+  void target.preload().catch(() => {
+    preloadedSections.delete(section);
+  });
+}
 
 function RouteLoadingFallback({ label = '正在加载页面...' }: { label?: string }) {
   return (
@@ -168,6 +196,29 @@ function RootRouter() {
     }
   }, [user, route, navigate]);
 
+  // 登录后分两波轻量错峰预加载路由分包：先预载轻页面（< 20KB gzip），待首屏稳定后再静默预载重型写作台，绝不抢占首屏封面带宽
+  useEffect(() => {
+    if (!user) return;
+    let cancelled = false;
+    const tLight = window.setTimeout(() => {
+      if (cancelled) return;
+      const lightTargets: NavSection[] =
+        user.role === 'admin'
+          ? ['submissions', 'skills', 'chat', 'trends', 'admin']
+          : ['submissions', 'skills', 'chat', 'trends'];
+      for (const s of lightTargets) preloadSectionChunk(s);
+    }, 60);
+    const tHeavy = window.setTimeout(() => {
+      if (cancelled) return;
+      preloadWorkspaceChunk();
+    }, 450);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(tLight);
+      window.clearTimeout(tHeavy);
+    };
+  }, [user]);
+
   if (loading) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-app text-sm text-ink-muted">
@@ -217,6 +268,7 @@ function RootRouter() {
       <AppShell
         active={route.section}
         onNavigate={(section) => navigate({ view: 'section', section })}
+        onPreloadSection={preloadSectionChunk}
       >
         <ErrorBoundary
           level="section"

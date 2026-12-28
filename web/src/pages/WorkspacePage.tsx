@@ -1427,16 +1427,34 @@ export function WorkspacePage({
   );
 
   const loadWork = useCallback(
-    (options?: { preserveWorkDetailForm?: boolean }): Promise<WorkDetailDTO | null> => {
+    (options?: {
+      preserveWorkDetailForm?: boolean;
+      includeInitialChapter?: boolean;
+      initialChapterId?: string;
+      onInitialChapter?: (chapter: ChapterDTO | null) => void;
+    }): Promise<WorkDetailDTO | null> => {
       const boundWorkId = workId;
       const reqSeq = ++workLoadSeqRef.current;
       const task = (async (): Promise<WorkDetailDTO | null> => {
-        const res = await apiFetch<{ work: WorkDetailDTO; coverGenEnabled?: boolean }>(
-          `/api/works/${boundWorkId}`,
-        );
+        const qs = new URLSearchParams();
+        if (options?.includeInitialChapter) {
+          qs.set('includeInitialChapter', '1');
+          if (options.initialChapterId) {
+            qs.set('initialChapterId', options.initialChapterId);
+          }
+        }
+        const querySuffix = qs.toString() ? `?${qs.toString()}` : '';
+        const res = await apiFetch<{
+          work: WorkDetailDTO;
+          coverGenEnabled?: boolean;
+          initialChapter?: ChapterDTO | null;
+        }>(`/api/works/${boundWorkId}${querySuffix}`);
         // 任何状态写入前前置校验作品与请求序号：迟到或切书后的旧响应直接丢弃，绝不倒灌目录与表单基线
         if (workIdRef.current !== boundWorkId || workLoadSeqRef.current !== reqSeq) {
           return null;
+        }
+        if (options?.includeInitialChapter) {
+          options.onInitialChapter?.(res.initialChapter ?? null);
         }
         const w = res.work;
         // 目录刷新仅更新观测版本表，绝不推进编辑器当前装载正文的写入乐观锁基线（避免跳过应触发的 409）
@@ -2197,6 +2215,8 @@ export function WorkspacePage({
         skipFlush?: boolean;
         reuseNavSeq?: number;
         keepLeftOpen?: boolean;
+        /** 仅初始化首屏进入目标章节时一次性传入的同响应预载章节快照 */
+        preloadedChapter?: ChapterDTO | null;
       },
     ) => {
       // 所有目标切换共用同一导航代次与读请求取消控制器；若由新建章等上层意图传入 reuseNavSeq 则复用同一令牌
@@ -2214,7 +2234,12 @@ export function WorkspacePage({
 
       if (!options?.skipFlush) {
         const canLeave = await ensureSafeToLeaveCurrentDoc('切换章节', () =>
-          openChapter(chapterId, mode, { ...options, skipFlush: true, reuseNavSeq: undefined }),
+          openChapter(chapterId, mode, {
+            ...options,
+            skipFlush: true,
+            reuseNavSeq: undefined,
+            preloadedChapter: undefined,
+          }),
         );
         if (!canLeave) return;
       }
@@ -2226,10 +2251,20 @@ export function WorkspacePage({
       const controller = new AbortController();
       navAbortRef.current = controller;
       try {
-        const res = await apiFetch<{ chapter: ChapterDTO }>(
-          `/api/works/${boundWorkId}/chapters/${chapterId}`,
-          { signal: controller.signal },
-        );
+        // 仅首次进入作品由初始化流程显式传入同响应预载快照时复用一次，强制重载/历史恢复/后续切章一律拉云端最新
+        const preloaded =
+          !options?.forceReloadEditor &&
+          options?.preloadedChapter &&
+          options.preloadedChapter.workId === boundWorkId &&
+          options.preloadedChapter.id === chapterId
+            ? options.preloadedChapter
+            : null;
+        const res = preloaded
+          ? { chapter: preloaded }
+          : await apiFetch<{ chapter: ChapterDTO }>(
+              `/api/works/${boundWorkId}/chapters/${chapterId}`,
+              { signal: controller.signal },
+            );
         if (
           controller.signal.aborted ||
           navSeqRef.current !== seq ||
@@ -2434,11 +2469,29 @@ export function WorkspacePage({
       };
 
       try {
-        const w = await loadWork();
-        if (!w) return;
-        let resumed = false;
+        // 工作台打开后静默预热封面预览、记忆抽屉与设定提取弹窗分包，点击时同步直出零等待
+        window.setTimeout(() => {
+          void CoverModal.preload().catch(() => {});
+          void MemoryDrawer.preload().catch(() => {});
+          void SettingsExtractModal.preload().catch(() => {});
+        }, 120);
         const saved = readResumeState();
         const savedTarget = saved?.target;
+        const requestedInitialChapterId =
+          savedTarget &&
+          (savedTarget.kind === 'chapter_content' || savedTarget.kind === 'chapter_outline')
+            ? savedTarget.id
+            : undefined;
+        let preloadedChapter: ChapterDTO | null = null;
+        const w = await loadWork({
+          includeInitialChapter: initialTab === 'content' || Boolean(requestedInitialChapterId),
+          initialChapterId: requestedInitialChapterId,
+          onInitialChapter: (ch) => {
+            preloadedChapter = ch;
+          },
+        });
+        if (!w) return;
+        let resumed = false;
 
         if (savedTarget && typeof savedTarget.kind === 'string') {
           if (
@@ -2456,8 +2509,13 @@ export function WorkspacePage({
             let opened = false;
             let lastErr: unknown = null;
             for (let attempt = 0; attempt < 2; attempt++) {
+              const chapterSnapshot = attempt === 0 ? preloadedChapter : null;
+              preloadedChapter = null;
               try {
-                await openChapter(savedTarget.id, mode, { skipFlush: true });
+                await openChapter(savedTarget.id, mode, {
+                  skipFlush: true,
+                  preloadedChapter: chapterSnapshot,
+                });
                 opened = true;
                 break;
               } catch (err) {
@@ -2489,6 +2547,8 @@ export function WorkspacePage({
             (savedTarget.kind === 'world_setting' && w.worldSettings.some((s) => s.id === savedTarget.id)) ||
             (savedTarget.kind === 'inspiration' && w.inspirations.some((i) => i.id === savedTarget.id))
           ) {
+            // 恢复到非章节目标时直接丢弃首章预载快照，绝不留存供后续误用
+            preloadedChapter = null;
             if (
               saved?.leftTab === 'info' ||
               saved?.leftTab === 'content' ||
@@ -2504,6 +2564,7 @@ export function WorkspacePage({
             resumed = true;
           } else {
             // 原章节或条目已被删除，清理失效回位记录
+            preloadedChapter = null;
             clearResumeState();
           }
         }
@@ -2511,8 +2572,14 @@ export function WorkspacePage({
         if (!resumed) {
           if (initialTab === 'content' && w.chapters[0]) {
             setLeftTab('content');
-            await openChapter(w.chapters[0].id, 'content', { skipFlush: true });
+            const chapterSnapshot = preloadedChapter;
+            preloadedChapter = null;
+            await openChapter(w.chapters[0].id, 'content', {
+              skipFlush: true,
+              preloadedChapter: chapterSnapshot,
+            });
           } else {
+            preloadedChapter = null;
             setLeftTab('info');
             setTarget({ kind: 'work_detail' });
           }

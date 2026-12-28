@@ -2,11 +2,11 @@
 
 面向百万字长篇连载的 AI 小说创作工作台。
 
-[![Node.js](https://img.shields.io/badge/Node.js-%3E%3D22.0-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
+[![Node.js](https://img.shields.io/badge/Node.js-%3E%3D22.12-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
 [![pnpm](https://img.shields.io/badge/pnpm-%3E%3D9.0-F69220?logo=pnpm&logoColor=white)](https://pnpm.io/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.8-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)](https://react.dev/)
-[![Hono](https://img.shields.io/badge/Hono-4.7-E36002?logo=hono&logoColor=white)](https://hono.dev/)
+[![Hono](https://img.shields.io/badge/Hono-4.13-E36002?logo=hono&logoColor=white)](https://hono.dev/)
 [![SQLite](https://img.shields.io/badge/SQLite-WAL-003B57?logo=sqlite&logoColor=white)](https://www.sqlite.org/)
 
 **InkToStory（落笔成章）** 是一套专为中文长篇网文与连载小说打造的 Web 全流程创作平台。系统集成了高屏占比三栏沉浸写作台、内置长篇智能体 **「小豹」**、编辑器独立 AI 辅助工具、百万字分级防吃书记忆引擎、网文风向标、技能库、交稿中心与后台统一多模型中转站，开箱即用，无需额外安装 Docker 或外部数据库。
@@ -71,7 +71,7 @@
 | 层级 | 主要技术 |
 | --- | --- |
 | **前端 (`@luobi/web`)** | React 19、TypeScript 5.8、Vite 6、Tailwind CSS 4、Tiptap 3、Vercel AI SDK React (`@ai-sdk/react`)、`diff`、`lucide-react` |
-| **后端 (`@luobi/server`)** | Node.js 22+、Hono、Drizzle ORM、`better-sqlite3` (WAL)、Vercel AI SDK (`ai` + OpenAI / Anthropic / Google / OpenAI-Compatible Providers)、`mammoth`、`docx`、`unpdf`、`word-extractor`、`xlsx` |
+| **后端 (`@luobi/server`)** | Node.js 22.12+、Hono、Drizzle ORM、`better-sqlite3` (WAL)、Vercel AI SDK (`ai` + OpenAI / Anthropic / Google / OpenAI-Compatible Providers)、`sharp`、`mammoth`、`docx`、`unpdf`、`word-extractor`、`xlsx` |
 | **共享契约 (`@luobi/shared`)** | TypeScript、Zod（前后端唯一校验真源）、字数统计、Diff 与状态推演纯函数 |
 | **包管理与测试** | pnpm Workspace、Vitest |
 
@@ -103,7 +103,7 @@ InkToStory/
 
 ### 环境要求
 
-- **Node.js** `>= 22.0.0`
+- **Node.js** `>= 22.12.0`
 - **pnpm** `>= 9.0.0`
 - 无需额外安装 Docker、PostgreSQL 或 Redis
 

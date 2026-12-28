@@ -114,25 +114,37 @@ const TestProviderSchema = z.object({
   reasoningFormat: ReasoningFormatSchema.optional(),
 });
 
-const CreateModelSchema = z.object({
+// Zod 4 下对带 .default() 的 Schema 调用 .partial() 仍会为缺席字段填默认值，因此创建与局部更新分离定义
+const ModelFieldsBaseSchema = z.object({
   providerId: z.string().min(1, '请选择所属通道'),
   modelId: z.string().trim().min(1, '请输入模型标识').max(160),
   displayName: z.string().trim().min(1, '请输入展示名称').max(100),
-  contextLimit: z.number().int().min(4096).max(4000000).default(128000),
-  maxOutputTokens: z.number().int().min(256).max(200000).default(8192),
-  supportsReasoning: z.boolean().default(false),
-  reasoningFormat: ReasoningFormatSchema.default('auto'),
-  supportsTemperature: z.boolean().default(true),
-  maxTemperature: z.number().min(0).max(2).default(2.0),
-  isDefaultChat: z.boolean().default(false),
-  isDefaultMemory: z.boolean().default(false),
-  enabled: z.boolean().default(true),
-  sortOrder: z.number().int().default(0),
+  contextLimit: z.number().int().min(4096).max(4000000),
+  maxOutputTokens: z.number().int().min(256).max(200000),
+  supportsReasoning: z.boolean(),
+  reasoningFormat: ReasoningFormatSchema,
+  supportsTemperature: z.boolean(),
+  maxTemperature: z.number().min(0).max(2),
+  isDefaultChat: z.boolean(),
+  isDefaultMemory: z.boolean(),
+  enabled: z.boolean(),
+  sortOrder: z.number().int(),
 });
 
-const UpdateModelSchema = CreateModelSchema.partial().omit({ providerId: true }).extend({
-  providerId: z.string().min(1).optional(),
+const CreateModelSchema = ModelFieldsBaseSchema.extend({
+  contextLimit: ModelFieldsBaseSchema.shape.contextLimit.default(128000),
+  maxOutputTokens: ModelFieldsBaseSchema.shape.maxOutputTokens.default(8192),
+  supportsReasoning: ModelFieldsBaseSchema.shape.supportsReasoning.default(false),
+  reasoningFormat: ModelFieldsBaseSchema.shape.reasoningFormat.default('auto'),
+  supportsTemperature: ModelFieldsBaseSchema.shape.supportsTemperature.default(true),
+  maxTemperature: ModelFieldsBaseSchema.shape.maxTemperature.default(2.0),
+  isDefaultChat: ModelFieldsBaseSchema.shape.isDefaultChat.default(false),
+  isDefaultMemory: ModelFieldsBaseSchema.shape.isDefaultMemory.default(false),
+  enabled: ModelFieldsBaseSchema.shape.enabled.default(true),
+  sortOrder: ModelFieldsBaseSchema.shape.sortOrder.default(0),
 });
+
+const UpdateModelSchema = ModelFieldsBaseSchema.partial();
 
 const UpdateWebhookSchema = z.object({
   webhookUrl: z.string().trim().max(500),

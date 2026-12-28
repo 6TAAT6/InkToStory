@@ -85,31 +85,84 @@ const VersionContext = createContext<VersionContextValue | null>(null);
 const VersionCheckingContext = createContext<boolean>(false);
 
 const CHUNK_LOAD_FAILED_EVENT = 'luobi:chunk-load-failed';
+const lazyResetListeners = new Set<() => void>();
+
+/** 仅在用户显式点击「重试恢复」或切换 ErrorBoundary resetKey 时重置已失败的懒加载实例，防止自动死循环重试 */
+export function resetFailedLazyComponents(): void {
+  for (const reset of lazyResetListeners) {
+    reset();
+  }
+}
+
+export type PreloadableLazyComponent<T extends React.ComponentType<any>> =
+  React.FC<React.ComponentProps<T>> & {
+    preload: () => Promise<{ default: T }>;
+    reset: () => void;
+  };
 
 /**
- * 带有限 1 次重试的 React.lazy 包装器：
- * 1. 首次模块加载失败时短暂退避 300ms 重试 1 次；
- * 2. 若仍失败则通知版本上下文拉取最新构建信息并提示刷新（本地草稿完整保留），
- *    同时正常抛出异常交由局部 ErrorBoundary 降级展示，绝不吞错导致白屏。
+ * 带有限 1 次重试 + 同步直出预加载的懒加载包装器：
+ * 1. 调用 `.preload()` 提前加载模块后，组件实例直接缓存到闭包中；后续渲染同步直出，彻底消除 React 19 Suspense 300ms 防闪烁节流延迟；
+ * 2. 若预加载尚未完成时就被渲染，平滑回退到 React.lazy + Suspense，首次失败短暂退避 300ms 重试 1 次；
+ * 3. 若仍失败则保持拒绝态让局部 ErrorBoundary 捕获并展示恢复入口（不自动循环重试），仅在用户显式点击「重试恢复」调用 resetFailedLazyComponents 后才重建实例。
  */
 export function lazyWithRetry<T extends React.ComponentType<any>>(
   importer: () => Promise<{ default: T }>,
-): React.LazyExoticComponent<T> {
-  return React.lazy(async () => {
-    try {
-      return await importer();
-    } catch {
-      await new Promise((resolve) => setTimeout(resolve, 300));
+): PreloadableLazyComponent<T> {
+  let resolved: T | null = null;
+  let inflight: Promise<{ default: T }> | null = null;
+  let failed = false;
+  let LazyInner: React.LazyExoticComponent<T> | null = null;
+
+  const loadWithRetry = async (): Promise<{ default: T }> => {
+    if (resolved) return { default: resolved };
+    if (inflight) return inflight;
+    inflight = (async () => {
       try {
-        return await importer();
-      } catch (retryErr) {
-        if (typeof window !== 'undefined') {
-          window.dispatchEvent(new CustomEvent(CHUNK_LOAD_FAILED_EVENT));
+        const mod = await importer();
+        resolved = mod.default;
+        failed = false;
+        return mod;
+      } catch {
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        try {
+          const mod = await importer();
+          resolved = mod.default;
+          failed = false;
+          return mod;
+        } catch (retryErr) {
+          failed = true;
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent(CHUNK_LOAD_FAILED_EVENT));
+          }
+          throw retryErr;
         }
-        throw retryErr;
+      } finally {
+        inflight = null;
       }
+    })();
+    return inflight;
+  };
+
+  const reset = () => {
+    if (failed && !resolved) {
+      failed = false;
+      LazyInner = React.lazy(loadWithRetry);
     }
-  });
+  };
+  lazyResetListeners.add(reset);
+
+  LazyInner = React.lazy(loadWithRetry);
+  const Wrapper: PreloadableLazyComponent<T> = Object.assign(
+    function PreloadableLazyWrapper(props: React.ComponentProps<T>) {
+      if (resolved) {
+        return React.createElement(resolved, props);
+      }
+      return React.createElement(LazyInner!, props);
+    },
+    { preload: loadWithRetry, reset },
+  );
+  return Wrapper;
 }
 
 const POLL_INTERVAL_MS = 2 * 60 * 1000; // 每 2 分钟静默核对一次

@@ -686,6 +686,45 @@ describe('小豹截图识别、图片安全校验与批量加章工具联动测�
       expect(selfImgRes.headers.get('cache-control')).toBe('private, no-store');
       expect(selfImgRes.headers.get('x-content-type-options')).toBe('nosniff');
       expect(selfImgRes.headers.get('content-security-policy')).toBe("default-src 'none'");
+
+      // 校验 ?size=thumb 在极简桩图上平滑回退 200 原图，且在真实可解码 PNG 上产出 WebP 派生图并保持严格私有头
+      const fallbackThumbRes = await instance.app.request(`/api/chat/attachments/${attId}/content?size=thumb`, {
+        headers: { Cookie: adminCookie },
+      });
+      expect(fallbackThumbRes.status).toBe(200);
+      expect(fallbackThumbRes.headers.get('cache-control')).toBe('private, no-store');
+
+      const { default: sharp } = await import('sharp');
+      const realPng = await sharp({
+        create: { width: 640, height: 480, channels: 3, background: { r: 64, g: 96, b: 180 } },
+      })
+        .png()
+        .toBuffer();
+      const realFd = new FormData();
+      realFd.append('file', new File([new Uint8Array(realPng)], 'real-shot.png', { type: 'image/png' }));
+      const realUploadRes = await instance.app.request(`/api/chat/works/${workId}/attachments`, {
+        method: 'POST',
+        headers: { Cookie: adminCookie },
+        body: realFd,
+      });
+      expect(realUploadRes.status).toBe(201);
+      const realAttId = ((await realUploadRes.json()) as { attachment: { id: string } }).attachment.id;
+
+      const thumbImgRes = await instance.app.request(`/api/chat/attachments/${realAttId}/content?size=thumb`, {
+        headers: { Cookie: adminCookie },
+      });
+      expect(thumbImgRes.status).toBe(200);
+      expect(thumbImgRes.headers.get('content-type')).toBe('image/webp');
+      expect(thumbImgRes.headers.get('cache-control')).toBe('private, no-store');
+      expect((await thumbImgRes.arrayBuffer()).byteLength).toBeGreaterThan(0);
+
+      const previewImgRes = await instance.app.request(`/api/chat/attachments/${realAttId}/content?size=preview`, {
+        headers: { Cookie: adminCookie },
+      });
+      expect(previewImgRes.status).toBe(200);
+      expect(previewImgRes.headers.get('content-type')).toBe('image/webp');
+      expect((await previewImgRes.arrayBuffer()).byteLength).toBeGreaterThan(0);
+
       expect(
         (
           await instance.app.request(`/api/chat/attachments/${attId}/content`, {
@@ -1140,6 +1179,94 @@ describe('小豹截图识别、图片安全校验与批量加章工具联动测�
       expect(fs.existsSync(bigFile0)).toBe(false);
     } finally {
       await mockServer.close();
+    }
+  });
+
+  it('守卫：附件与封面并发转码途中删除绝不残留派生/临时文件与内存缓存，动态 GIF 预览保留多帧', async () => {
+    const { default: sharp } = await import('sharp');
+    const {
+      deleteImageAttachmentFile,
+      readImageAttachmentVariant,
+    } = await import('./image-attachment.js');
+    const {
+      deleteCoverImageFile,
+      readCoverImageVariant,
+    } = await import('./cover-gen.js');
+
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'luobi-img-race-'));
+    const attDir = path.join(tmpRoot, 'att');
+    const coverDir = path.join(tmpRoot, 'covers');
+    fs.mkdirSync(attDir, { recursive: true });
+    fs.mkdirSync(coverDir, { recursive: true });
+
+    try {
+      // 1. 构造较大的高分辨率真实 PNG，使 sharp 转码具有真实异步窗口
+      const bigPng = await sharp({
+        create: { width: 1600, height: 1200, channels: 3, background: { r: 42, g: 88, b: 146 } },
+      })
+        .png()
+        .toBuffer();
+
+      // 附件：并发触发 thumb（同尺寸重复）+ preview 转码，同时立即删除原图
+      const attFile = 'race-att-01.png';
+      fs.writeFileSync(path.join(attDir, attFile), bigPng);
+      const attJobs = Promise.all([
+        readImageAttachmentVariant(attDir, attFile, 'image/png', 'thumb'),
+        readImageAttachmentVariant(attDir, attFile, 'image/png', 'thumb'),
+        readImageAttachmentVariant(attDir, attFile, 'image/png', 'preview'),
+      ]);
+      deleteImageAttachmentFile(attDir, attFile);
+      await attJobs;
+
+      expect(fs.readdirSync(attDir)).toEqual([]);
+      expect(await readImageAttachmentVariant(attDir, attFile, 'image/png', 'thumb')).toBeNull();
+      expect(await readImageAttachmentVariant(attDir, attFile, 'image/png', 'preview')).toBeNull();
+      expect(fs.readdirSync(attDir)).toEqual([]);
+
+      // 封面：并发触发 thumb（同尺寸重复）+ preview 转码，同时立即删除封面
+      const coverFile = 'race-work-01-123456.png';
+      fs.writeFileSync(path.join(coverDir, coverFile), bigPng);
+      const coverJobs = Promise.all([
+        readCoverImageVariant(coverDir, coverFile, 'thumb'),
+        readCoverImageVariant(coverDir, coverFile, 'thumb'),
+        readCoverImageVariant(coverDir, coverFile, 'preview'),
+      ]);
+      deleteCoverImageFile(coverDir, coverFile);
+      await coverJobs;
+
+      expect(fs.readdirSync(coverDir)).toEqual([]);
+      expect(await readCoverImageVariant(coverDir, coverFile, 'thumb')).toBeNull();
+      expect(await readCoverImageVariant(coverDir, coverFile, 'preview')).toBeNull();
+      expect(fs.readdirSync(coverDir)).toEqual([]);
+
+      // 2. 动态两帧 GIF：thumb 仍产出轻量静态 WebP，preview 直接保留多帧原 GIF
+      const framePixels = Buffer.alloc(16 * 32 * 4, 200);
+      for (let i = 16 * 16 * 4; i < framePixels.length; i += 4) {
+        framePixels[i] = 30;
+        framePixels[i + 1] = 120;
+        framePixels[i + 2] = 220;
+        framePixels[i + 3] = 255;
+      }
+      const animGif = await sharp(framePixels, {
+        raw: { width: 16, height: 32, channels: 4, pageHeight: 16 },
+      })
+        .gif()
+        .toBuffer();
+      const animMeta = await sharp(animGif, { animated: true }).metadata();
+      expect(animMeta.pages).toBe(2);
+
+      const gifFile = 'anim-two-frames.gif';
+      fs.writeFileSync(path.join(attDir, gifFile), animGif);
+      const gifThumb = await readImageAttachmentVariant(attDir, gifFile, 'image/gif', 'thumb');
+      const gifPreview = await readImageAttachmentVariant(attDir, gifFile, 'image/gif', 'preview');
+      expect(gifThumb).toBeTruthy();
+      expect(gifThumb!.mime).toBe('image/webp');
+      expect(gifPreview).toBeTruthy();
+      expect(gifPreview!.mime).toBe('image/gif');
+      const previewMeta = await sharp(gifPreview!.bytes, { animated: true }).metadata();
+      expect(previewMeta.pages).toBe(2);
+    } finally {
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
     }
   });
 });

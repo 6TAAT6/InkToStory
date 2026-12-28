@@ -1,7 +1,13 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Download, FileText, RefreshCw, Send } from 'lucide-react';
 import { formatWordCount, type SubmissionDTO, type SubmissionStatus } from '@luobi/shared';
-import { apiFetch } from '../lib/api';
+import { apiFetch, isAbortError } from '../lib/api';
+import {
+  getViewCache,
+  getViewCacheToken,
+  isViewCacheTokenValid,
+  setViewCache,
+} from '../lib/view-cache';
 
 const STATUS_BADGE: Record<SubmissionStatus, { label: string; dot: string; text: string }> = {
   local_archived: { label: '已存档', dot: 'bg-brand', text: 'text-brand' },
@@ -17,25 +23,65 @@ const STATUS_BADGE: Record<SubmissionStatus, { label: string; dot: string; text:
 };
 
 export function SubmissionsPage() {
-  const [items, setItems] = useState<SubmissionDTO[]>([]);
-  const [loading, setLoading] = useState(true);
+  const cachedItems = getViewCache<SubmissionDTO[]>('submissions:all', 120_000);
+  const [items, setItems] = useState<SubmissionDTO[]>(() => cachedItems ?? []);
+  const [loading, setLoading] = useState(() => !cachedItems);
   const [error, setError] = useState('');
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  const loadAbortRef = useRef<AbortController | null>(null);
+  const loadSeqRef = useRef(0);
+
+  const load = useCallback(async (silent = false) => {
+    const reqToken = getViewCacheToken();
+    loadAbortRef.current?.abort();
+    const controller = new AbortController();
+    loadAbortRef.current = controller;
+    const mySeq = ++loadSeqRef.current;
+    if (!silent) setLoading(true);
     setError('');
     try {
-      const res = await apiFetch<{ submissions: SubmissionDTO[] }>('/api/submissions');
+      const res = await apiFetch<{ submissions: SubmissionDTO[] }>('/api/submissions', {
+        signal: controller.signal,
+      });
+      if (
+        controller.signal.aborted ||
+        loadSeqRef.current !== mySeq ||
+        !isViewCacheTokenValid(reqToken)
+      ) {
+        return;
+      }
       setItems(res.submissions);
+      setViewCache('submissions:all', res.submissions, reqToken);
     } catch (err) {
+      if (
+        isAbortError(err) ||
+        controller.signal.aborted ||
+        loadSeqRef.current !== mySeq ||
+        !isViewCacheTokenValid(reqToken)
+      ) {
+        return;
+      }
       setError(err instanceof Error ? err.message : '加载交稿记录失败');
     } finally {
-      setLoading(false);
+      if (loadAbortRef.current === controller) {
+        loadAbortRef.current = null;
+      }
+      if (
+        !silent &&
+        !controller.signal.aborted &&
+        loadSeqRef.current === mySeq &&
+        isViewCacheTokenValid(reqToken)
+      ) {
+        setLoading(false);
+      }
     }
   }, []);
 
   useEffect(() => {
-    void load();
+    void load(Boolean(getViewCache<SubmissionDTO[]>('submissions:all', 120_000)));
+    return () => {
+      loadAbortRef.current?.abort();
+    };
   }, [load]);
 
   return (

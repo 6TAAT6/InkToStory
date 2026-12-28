@@ -28,6 +28,7 @@ export type NavSection = 'works' | 'chat' | 'skills' | 'trends' | 'submissions' 
 interface AppShellProps {
   active: NavSection;
   onNavigate: (section: NavSection) => void;
+  onPreloadSection?: (section: NavSection) => void;
   children: React.ReactNode;
 }
 
@@ -116,7 +117,7 @@ function VersionCheckMenuItem({ versionTip, onVersionTipChange }: VersionCheckMe
   );
 }
 
-export function AppShell({ active, onNavigate, children }: AppShellProps) {
+export function AppShell({ active, onNavigate, onPreloadSection, children }: AppShellProps) {
   const { user, logout } = useAuth();
   const { darkMode, toggleDarkMode } = useTheme();
   const {
@@ -262,6 +263,8 @@ export function AppShell({ active, onNavigate, children }: AppShellProps) {
                   key={item.key}
                   type="button"
                   onClick={() => onNavigate(item.key)}
+                  onPointerEnter={() => onPreloadSection?.(item.key)}
+                  onFocus={() => onPreloadSection?.(item.key)}
                   className={`relative group w-full py-2.5 rounded-xl flex flex-col items-center gap-1 luobi-press cursor-pointer ${
                     isActive
                       ? 'bg-brand-soft text-brand font-semibold'

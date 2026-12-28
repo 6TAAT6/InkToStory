@@ -21,8 +21,8 @@ import type { GracefulDrainController } from '../lib/drain.js';
 import { parseChatAttachment } from '../lib/file-parser.js';
 import {
   MAX_IMAGE_ATTACHMENTS_PER_MESSAGE, MAX_IMAGE_ATTACHMENT_BYTES, deleteImageAttachmentFile,
-  isLikelyImageUpload, readImageAttachmentFile, sanitizeImageFileName, saveImageAttachmentFile,
-  validateAndInspectImageAttachment, estimateImageTokens,
+  isLikelyImageUpload, parseImageAttachmentVariant, readImageAttachmentFile, readImageAttachmentVariant, sanitizeImageFileName, saveImageAttachmentFile,
+  validateAndInspectImageAttachment, estimateImageTokens, warmImageAttachmentThumbInBackground,
 } from '../lib/image-attachment.js';
 import { resolveMentionEntry } from '../lib/memory.js';
 import {
@@ -256,6 +256,15 @@ export function createFreeChatRoutes(
   app.get('/sessions', c => {
     const rows: FreeChatSessionDTO[] = db.select().from(sessions)
       .where(eq(sessions.ownerId, c.get('currentUser').id)).orderBy(desc(sessions.updatedAt), sql`rowid DESC`).all();
+    if (c.req.query('includeLatestMessages') === '1' && rows[0]) {
+      const latestRows = db.select().from(messages).where(eq(messages.sessionId, rows[0].id))
+        .orderBy(asc(messages.createdAt), sql`rowid ASC`).all();
+      return c.json({
+        sessions: rows,
+        latestSessionId: rows[0].id,
+        latestMessages: latestRows.map(messageDTO),
+      });
+    }
     return c.json({ sessions: rows });
   });
 
@@ -370,18 +379,23 @@ export function createFreeChatRoutes(
       if (row.filePath) deleteImageAttachmentFile(config.attachmentsDir, row.filePath);
       return c.json({ error: '附件保存失败，请重试' }, 500);
     }
+    if (row.kind === 'image' && row.filePath) {
+      warmImageAttachmentThumbInBackground(config.attachmentsDir, row.filePath, row.mimeType || 'image/png');
+    }
     return c.json({ attachment: attachmentRef(row) }, 201);
   });
 
-  app.get('/attachments/:attachmentId/file', c => {
+  app.get('/attachments/:attachmentId/file', async c => {
     const row = db.select().from(attachments).where(and(
       eq(attachments.id, c.req.param('attachmentId')), eq(attachments.ownerId, c.get('currentUser').id),
       eq(attachments.kind, 'image'),
     )).get();
-    const data = row && readImageAttachmentFile(config.attachmentsDir, row.filePath);
-    if (!data) return c.json({ error: '图片不存在或无访问权限' }, 404);
-    return new Response(new Uint8Array(data), { headers: {
-      'Content-Type': row.mimeType, 'Cache-Control': 'private, max-age=300',
+    if (!row) return c.json({ error: '图片不存在或无访问权限' }, 404);
+    const variant = parseImageAttachmentVariant(c.req.query('size'));
+    const img = await readImageAttachmentVariant(config.attachmentsDir, row.filePath, row.mimeType, variant);
+    if (!img) return c.json({ error: '图片不存在或无访问权限' }, 404);
+    return new Response(new Uint8Array(img.bytes), { headers: {
+      'Content-Type': img.mime, 'Content-Length': String(img.bytes.length), 'Cache-Control': 'private, max-age=300',
       'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'",
     } });
   });

@@ -41,9 +41,13 @@ ARG_DATA_DIR="${POSITIONAL[1]:-}"
 
 cd "$ROOT_DIR"
 
-NODE_MAJOR="$(node -p "process.versions.node.split('.')[0]" 2>/dev/null || echo 0)"
-if [[ "$NODE_MAJOR" -lt 22 ]]; then
-  echo "[落笔成章] 错误：需要 Node.js >= 22，当前版本：$(node -v 2>/dev/null || echo 未安装)" >&2
+NODE_RAW="$(node -v 2>/dev/null || true)"
+NODE_CLEAN="${NODE_RAW#v}"
+IFS='.' read -r NODE_MAJOR NODE_MINOR _ <<< "$NODE_CLEAN"
+NODE_MAJOR="${NODE_MAJOR:-0}"
+NODE_MINOR="${NODE_MINOR:-0}"
+if ! [[ "$NODE_MAJOR" =~ ^[0-9]+$ && "$NODE_MINOR" =~ ^[0-9]+$ ]] || [[ "$NODE_MAJOR" -lt 22 ]] || [[ "$NODE_MAJOR" -eq 22 && "$NODE_MINOR" -lt 12 ]]; then
+  echo "[落笔成章] 错误：需要 Node.js >= 22.12.0，当前版本：${NODE_RAW:-未安装}" >&2
   exit 1
 fi
 
@@ -1266,7 +1270,7 @@ else
 
   if [[ "$SKIP_BUILD" -ne 1 ]]; then
     echo "[落笔成章] 安装依赖并构建生产产物..."
-    NODE_ENV=development pnpm install --frozen-lockfile --prod=false
+    CI=true NODE_ENV=development pnpm install --frozen-lockfile --prod=false
     pnpm build
   else
     echo "[落笔成章] 已指定 --skip-build，直接使用现有构建产物..."

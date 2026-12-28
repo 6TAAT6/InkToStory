@@ -672,12 +672,30 @@ function derivedCoverFileName(
   return `${stem}.${variant}.webp`;
 }
 
-// 进程内单飞锁：同一张原图并发请求同尺寸缩略图时只转码一次
+// 进程内单飞锁与删除代次：防重复转码且防止删书后在途转码回写残留
 const inFlightVariantBuilds = new Map<string, Promise<CachedCoverImage | null>>();
+const coverFileGeneration = new Map<string, number>();
+
+function getCoverGeneration(origFullPath: string): number {
+  return coverFileGeneration.get(origFullPath) ?? 0;
+}
+
+function bumpCoverGeneration(origFullPath: string): void {
+  const next = getCoverGeneration(origFullPath) + 1;
+  coverFileGeneration.set(origFullPath, next);
+  if (coverFileGeneration.size > 4096) {
+    const oldest = coverFileGeneration.keys().next().value;
+    if (oldest) coverFileGeneration.delete(oldest);
+  }
+}
 
 export function deleteCoverImageFile(coversDir: string, fileName: string): void {
   if (!fileName || path.basename(fileName) !== fileName) return;
   const root = path.resolve(coversDir);
+  const origFullPath = path.resolve(root, fileName);
+  if (origFullPath.startsWith(root + path.sep)) {
+    bumpCoverGeneration(origFullPath);
+  }
   const targets = [
     fileName,
     derivedCoverFileName(fileName, 'thumb'),
@@ -686,6 +704,7 @@ export function deleteCoverImageFile(coversDir: string, fileName: string): void 
   for (const name of targets) {
     const fullPath = path.resolve(root, name);
     if (!fullPath.startsWith(root + path.sep)) continue;
+    inFlightVariantBuilds.delete(fullPath);
     evictCoverImageCacheEntry(fullPath);
     try {
       if (fs.existsSync(fullPath)) fs.unlinkSync(fullPath);
@@ -735,11 +754,70 @@ export function readCoverImageFile(
   return entry;
 }
 
+// 全局共享有界封面预热队列（跨请求/跨用户全局限并发 4、队列上限 64、按路径与档位去重）
+const MAX_COVER_WARM_CONCURRENCY = 4;
+const MAX_COVER_WARM_QUEUE = 64;
+const coverWarmQueue: Array<{ key: string; coversDir: string; fileName: string; variant: 'thumb' | 'preview' }> = [];
+const coverWarmQueuedKeys = new Set<string>();
+let activeCoverWarmWorkers = 0;
+
+function drainCoverWarmQueue(): void {
+  while (activeCoverWarmWorkers < MAX_COVER_WARM_CONCURRENCY && coverWarmQueue.length > 0) {
+    const job = coverWarmQueue.shift();
+    if (!job) break;
+    activeCoverWarmWorkers += 1;
+    void (async () => {
+      try {
+        await readCoverImageVariant(job.coversDir, job.fileName, job.variant);
+      } catch {
+        // 后台预热异常静默忽略，按需读取路径会正常兜底
+      } finally {
+        coverWarmQueuedKeys.delete(job.key);
+        activeCoverWarmWorkers -= 1;
+        drainCoverWarmQueue();
+      }
+    })();
+  }
+}
+
+/** 后台共享有界队列预热封面 WebP 派生图（全局限并发且按文件+档位去重，不阻塞接口返回） */
+export function warmCoverVariantsInBackground(
+  coversDir: string,
+  fileNames: Array<string | null | undefined>,
+  variants: Array<'thumb' | 'preview'> = ['thumb'],
+): void {
+  const root = path.resolve(coversDir);
+  for (const variant of variants) {
+    for (const rawName of fileNames) {
+      if (!rawName || path.basename(rawName) !== rawName) continue;
+      if (coverWarmQueue.length >= MAX_COVER_WARM_QUEUE) break;
+      const derivedPath = path.resolve(root, derivedCoverFileName(rawName, variant));
+      if (!derivedPath.startsWith(root + path.sep)) continue;
+      if (coverImageCache.has(derivedPath) || inFlightVariantBuilds.has(derivedPath)) continue;
+      if (coverWarmQueuedKeys.has(derivedPath)) continue;
+      coverWarmQueuedKeys.add(derivedPath);
+      const job = { key: derivedPath, coversDir: root, fileName: rawName, variant };
+      // 首屏缩略图优先于较重的高清预览图排队，避免后台 preview 转码抢占首屏 thumb 冷解码带宽与 CPU
+      if (variant === 'thumb') {
+        const firstPreviewIdx = coverWarmQueue.findIndex((item) => item.variant === 'preview');
+        if (firstPreviewIdx >= 0) {
+          coverWarmQueue.splice(firstPreviewIdx, 0, job);
+        } else {
+          coverWarmQueue.push(job);
+        }
+      } else {
+        coverWarmQueue.push(job);
+      }
+    }
+  }
+  drainCoverWarmQueue();
+}
+
 /**
  * 读取指定尺寸档位的封面图（thumb / preview / original）：
  * - original 直接返回无损原图（用于「下载封面」）；
  * - thumb / preview 优先命中内存缓存，其次命中磁盘 WebP 派生图，缺失时按原图单飞转码并原子落盘；
- * - 遇到无法解码的极小测试桩或异常文件时自动平滑回退原图，绝不报错 500。
+ * - 每个落盘与入缓存节点核验删除代次与原图存续，防止删书与在途转码交错造成残留。
  */
 export async function readCoverImageVariant(
   coversDir: string,
@@ -747,11 +825,14 @@ export async function readCoverImageVariant(
   variant: CoverVariant = 'original',
 ): Promise<CachedCoverImage | null> {
   if (!fileName || path.basename(fileName) !== fileName) return null;
+  const root = path.resolve(coversDir);
+  const origFullPath = path.resolve(root, fileName);
+  if (!origFullPath.startsWith(root + path.sep) || !fs.existsSync(origFullPath)) return null;
+
   if (variant === 'original') {
     return readCoverImageFile(coversDir, fileName);
   }
 
-  const root = path.resolve(coversDir);
   const derivedName = derivedCoverFileName(fileName, variant);
   const derivedPath = path.resolve(root, derivedName);
   if (!derivedPath.startsWith(root + path.sep)) return null;
@@ -766,9 +847,13 @@ export async function readCoverImageVariant(
     return existingJob;
   }
 
+  const startGen = getCoverGeneration(origFullPath);
+  const isStillValid = () =>
+    getCoverGeneration(origFullPath) === startGen && fs.existsSync(origFullPath);
+
   const buildPromise = (async (): Promise<CachedCoverImage | null> => {
     const orig = readCoverImageFile(coversDir, fileName);
-    if (!orig) return null;
+    if (!orig || !isStillValid()) return null;
     const spec = COVER_VARIANT_SPECS[variant];
     try {
       const webpBytes = await sharp(orig.bytes)
@@ -779,26 +864,43 @@ export async function readCoverImageVariant(
           fit: 'inside',
           withoutEnlargement: true,
         })
-        .webp({ quality: spec.quality, effort: 4 })
+        .webp({ quality: spec.quality, effort: 1 })
         .toBuffer();
+
+      if (!isStillValid()) return null;
 
       // 若原图本身已是更小的 WebP，则直接复用原图避免反向膨胀
       if (orig.ext === 'webp' && webpBytes.length >= orig.bytes.length) {
         return orig;
       }
 
-      const tmpPath = path.join(root, `.tmp-${process.pid}-${Date.now()}-${derivedName}`);
+      // 异步原子落盘，写前/改名前/入缓存前三重校验删除代次与原图存续，杜绝删书后残留
+      const tmpPath = path.join(root, `.tmp-${process.pid}-${crypto.randomBytes(4).toString('hex')}-${derivedName}`);
       try {
-        fs.writeFileSync(tmpPath, webpBytes, { mode: 0o600 });
-        fs.renameSync(tmpPath, derivedPath);
+        await fs.promises.writeFile(tmpPath, webpBytes, { mode: 0o600 });
+        if (!isStillValid()) {
+          await fs.promises.unlink(tmpPath).catch(() => {});
+          return null;
+        }
+        await fs.promises.rename(tmpPath, derivedPath);
+        if (!isStillValid()) {
+          await fs.promises.unlink(derivedPath).catch(() => {});
+          evictCoverImageCacheEntry(derivedPath);
+          return null;
+        }
       } catch {
-        try {
-          if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
-        } catch {
-          // 忽略临时文件清理异常
+        await fs.promises.unlink(tmpPath).catch(() => {});
+        if (!isStillValid()) {
+          evictCoverImageCacheEntry(derivedPath);
+          return null;
         }
       }
 
+      if (!isStillValid()) {
+        await fs.promises.unlink(derivedPath).catch(() => {});
+        evictCoverImageCacheEntry(derivedPath);
+        return null;
+      }
       const etag = `"${crypto.createHash('sha256').update(webpBytes).digest('hex').slice(0, 32)}"`;
       const entry: CachedCoverImage = {
         bytes: webpBytes,
@@ -810,6 +912,7 @@ export async function readCoverImageVariant(
       putCoverImageCacheEntry(derivedPath, entry);
       return entry;
     } catch {
+      if (!isStillValid()) return null;
       return orig;
     }
   })();
